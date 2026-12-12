@@ -1,0 +1,25 @@
+[package]
+name = "torquez"
+version = "0.0.1"
+edition = "2021"
+description = "torquez engine model in Rust: four-stroke cycle and full-load torque/power curves (the full desktop app is on PyPI: pip install torquez)"
+license = "MIT"
+authors = ["Bayram Kotan"]
+repository = "https://github.com/bayramkotan/torquez"
+homepage = "https://github.com/bayramkotan/torquez"
+readme = "README.md"
+keywords = ["car", "engine", "simulation", "education", "automotive"]
+categories = ["science", "simulation", "command-line-utilities"]
+include = ["/Cargo.toml", "/README.md", "/LICENSE", "/rust/lib.rs", "/rust/main.rs", "/js/presets/*.json"]
+
+[lib]
+name = "torquez"
+path = "rust/lib.rs"
+
+[[bin]]
+name = "torquez"
+path = "rust/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

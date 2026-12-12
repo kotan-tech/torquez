@@ -1,0 +1,193 @@
+{
+  "format": "torquez-design",
+  "version": 1,
+  "design": {
+    "name": "Sedan 3.0 I6T",
+    "notes": "",
+    "engine": {
+      "layout": "inline",
+      "cylinders": 6,
+      "bank_angle": 90.0,
+      "bore": 82.0,
+      "stroke": 94.6,
+      "rod_length": 144.4,
+      "compression_ratio": 10.2,
+      "fuel": "petrol",
+      "octane": 98.0,
+      "lambda_": 0.84,
+      "spark_advance": 13.0,
+      "burn_duration": 52.0,
+      "valves_per_cylinder": 4,
+      "intake_valve_diameter": 33.0,
+      "exhaust_valve_diameter": 28.0,
+      "intake_open": 10.0,
+      "intake_close": 50.0,
+      "exhaust_open": 50.0,
+      "exhaust_close": 10.0,
+      "intake_lift": 10.5,
+      "exhaust_lift": 9.8,
+      "intake_runner": 330.0,
+      "piston_mass": 420.0,
+      "rod_mass": 560.0,
+      "redline": 7000.0,
+      "idle": 800.0,
+      "flywheel_inertia": 0.16
+    },
+    "induction": {
+      "kind": "turbo",
+      "boost": 0.75,
+      "spool_start": 1400.0,
+      "spool_full": 2400.0,
+      "intercooler": 0.7,
+      "ambient_temp": 25.0,
+      "ambient_pressure": 1.013
+    },
+    "transmission": {
+      "kind": "automatic",
+      "gears": [
+        5.0,
+        3.2,
+        2.14,
+        1.72,
+        1.31,
+        1.0,
+        0.82,
+        0.64
+      ],
+      "reverse": 3.25,
+      "final_drive": 2.81,
+      "shift_rpm": 6700.0,
+      "shift_time": 0.35,
+      "launch_rpm": 3500.0,
+      "clutch_outer": 240.0,
+      "clutch_inner": 160.0,
+      "clutch_mu": 0.3,
+      "clutch_clamp": 6500.0,
+      "clutch_surfaces": 2,
+      "converter_stall": 2400.0,
+      "converter_ratio": 2.0,
+      "mesh_efficiency": 0.985
+    },
+    "driveline": {
+      "drive": "rwd",
+      "awd_front_split": 0.4,
+      "differential": "open",
+      "lsd_preload": 60.0,
+      "lsd_ramp": 0.35,
+      "torsen_bias": 3.0
+    },
+    "body": {
+      "style": "sedan",
+      "material": "steel",
+      "length": 4710.0,
+      "width": 1827.0,
+      "height": 1435.0,
+      "wheelbase": 2850.0,
+      "track_front": 1573.0,
+      "track_rear": 1586.0,
+      "ground_clearance": 140.0,
+      "front_overhang": 840.0,
+      "curb_mass": 1650.0,
+      "driver_mass": 75.0,
+      "front_weight": 0.52,
+      "cog_height": 520.0,
+      "profile": [
+        [
+          0.0,
+          0.31
+        ],
+        [
+          0.02,
+          0.5
+        ],
+        [
+          0.27,
+          0.62
+        ],
+        [
+          0.37,
+          0.66
+        ],
+        [
+          0.47,
+          0.98
+        ],
+        [
+          0.72,
+          1.0
+        ],
+        [
+          0.88,
+          0.72
+        ],
+        [
+          0.99,
+          0.66
+        ],
+        [
+          1.0,
+          0.31
+        ]
+      ]
+    },
+    "aero": {
+      "cd": 0.26,
+      "frontal_area": 0.0,
+      "cl_front": 0.06,
+      "cl_rear": 0.04,
+      "wing": false,
+      "wing_angle": 8.0,
+      "wing_area": 0.35,
+      "air_density": 1.2
+    },
+    "suspension": {
+      "front_type": "double_wishbone",
+      "rear_type": "multilink",
+      "spring_front": 30.0,
+      "spring_rear": 24.0,
+      "motion_ratio_front": 0.95,
+      "motion_ratio_rear": 0.85,
+      "damper_front": 2600.0,
+      "damper_rear": 2300.0,
+      "arb_front": 18.0,
+      "arb_rear": 6.0,
+      "unsprung_front": 42.0,
+      "unsprung_rear": 36.0,
+      "tyre_rate": 250.0,
+      "upper_arm": 280.0,
+      "lower_arm": 380.0,
+      "upright": 300.0,
+      "static_camber": -1.0,
+      "caster": 6.0,
+      "toe_front": 0.05
+    },
+    "brakes": {
+      "disc_front": 348.0,
+      "disc_rear": 345.0,
+      "disc_thickness_front": 25.0,
+      "pistons_front": 4,
+      "pistons_rear": 1,
+      "piston_dia_front": 40.0,
+      "piston_dia_rear": 38.0,
+      "pad_mu": 0.4,
+      "master_cylinder": 23.8,
+      "pedal_ratio": 3.6,
+      "booster": 5.5,
+      "bias_front": 0.66,
+      "abs": true
+    },
+    "steering": {
+      "ratio": 14.5,
+      "lock_to_lock": 2.6,
+      "ackermann": 0.75,
+      "assist": "electric"
+    },
+    "tyres": {
+      "front": "225/45 R18",
+      "rear": "255/40 R18",
+      "compound": "street",
+      "pressure": 2.4,
+      "rolling_resistance": 0.011
+    }
+  }
+}

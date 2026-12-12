@@ -1,0 +1,138 @@
+name: release
+run-name: "${{ inputs.version }}: ${{ inputs.title }}"
+
+# Started by the release commands (gh workflow run release.yml -f version=vX.Y.Z -f title="...").
+# Every run is titled with its version first. Pushing commits or tags does not start a run on its own.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to build, e.g. v0.0.1"
+        required: true
+      title:
+        description: "Short one-line title for the Actions list"
+        required: true
+        default: "release"
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  test:
+    if: github.repository == 'bayramkotan/torquez'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.version }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libgl1 libfontconfig1 libdbus-1-3
+      - name: Version in every manifest matches the tag
+        run: |
+          V="${VERSION#v}"
+          grep -q "__version__ = \"$V\"" src/torquez/__init__.py
+          grep -q "^version = \"$V\"" Cargo.toml
+          grep -q "\"version\": \"$V\"" js/package.json
+      - run: pip install PySide6 pytest
+      - run: cargo build --release -q
+      - run: QT_QPA_PLATFORM=offscreen python -m pytest -q
+      - run: node js/test/test.js
+
+  pypi:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.version }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install build twine
+      - run: python -m build
+      - name: Upload to PyPI
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: twine upload --skip-existing dist/*
+      - uses: actions/upload-artifact@v4
+        with: { name: python-dist, path: dist/* }
+
+  npm:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.version }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", registry-url: "https://registry.npmjs.org" }
+      - name: Publish to npm (Trusted Publishing, no token)
+        working-directory: js
+        run: |
+          V="${VERSION#v}"
+          cp ../README.md ../LICENSE .
+          if curl -sf "https://registry.npmjs.org/torquez/$V" >/dev/null; then
+            echo "torquez $V is already on npm"
+          else
+            npm install -g npm@latest
+            npm publish --access public
+          fi
+
+  crates:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.version }}" }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          V="${VERSION#v}"
+          if curl -sf -A "torquez-release" "https://crates.io/api/v1/crates/torquez/$V" >/dev/null; then
+            echo "torquez $V is already on crates.io"
+          else
+            cargo publish --allow-dirty
+          fi
+
+  portable:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.version }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install PySide6 pyinstaller
+      - run: python packaging/build.py ${{ env.VERSION }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "portable-${{ matrix.os }}", path: "dist-portable/*" }
+
+  release:
+    needs: [pypi, npm, crates, portable]
+    if: always() && needs.portable.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: "torquez ${{ inputs.version }}"
+          body: |
+            ${{ inputs.title }}
+
+            pip install torquez · npm install -g torquez · cargo install torquez
+            Portable builds below need no installation: unzip and run.
+          files: artifacts/*

@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('assert');
+const tq = require('../lib');
+const d = tq.preset('hatch');
+const c = tq.torqueCurve(d, 500);
+assert(c.length > 5, 'curve has points');
+const peak = Math.max(...c.map((p) => p.torque));
+assert(peak > 120 && peak < 260, `plausible peak torque ${peak}`);
+for (const p of tq.presets()) assert(tq.torqueCurve(tq.preset(p), 1000).every((x) => Number.isFinite(x.torque)));
+console.log('js ok');

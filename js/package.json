@@ -1,0 +1,15 @@
+{
+  "name": "torquez",
+  "version": "0.0.1",
+  "description": "torquez engine model in JavaScript: four-stroke cycle, torque and power curves (the full desktop app is on PyPI: pip install torquez)",
+  "main": "lib/index.js",
+  "bin": { "torquez": "bin/torquez.js" },
+  "files": ["lib", "bin", "presets", "README.md", "LICENSE"],
+  "scripts": { "test": "node test/test.js" },
+  "keywords": ["car", "engine", "simulation", "education", "automotive", "thermodynamics"],
+  "author": "Bayram Kotan",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/bayramkotan/torquez.git" },
+  "homepage": "https://github.com/bayramkotan/torquez",
+  "engines": { "node": ">=16" }
+}

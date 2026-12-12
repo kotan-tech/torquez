@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torquez"
+dynamic = ["version"]
+description = "See, understand and design every part of a car: engine, gearbox, differential, body, suspension, brakes, steering and tyres, simulated in detail"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Bayram Kotan" }]
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.5"]
+keywords = ["car", "engine", "simulation", "education", "automotive", "vehicle dynamics", "gearbox", "suspension"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Intended Audience :: Education",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Environment :: X11 Applications :: Qt",
+]
+
+[project.urls]
+Homepage = "https://github.com/bayramkotan/torquez"
+Issues = "https://github.com/bayramkotan/torquez/issues"
+
+[project.scripts]
+torquez = "torquez.cli:main"
+tq = "torquez.cli:main"
+
+[project.gui-scripts]
+torquez-gui = "torquez.ui.app:run"
+
+[tool.setuptools.dynamic]
+version = { attr = "torquez.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 125
