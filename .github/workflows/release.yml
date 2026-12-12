@@ -77,12 +77,23 @@ jobs:
         run: |
           V="${VERSION#v}"
           cp ../README.md ../LICENSE .
-          if curl -sf "https://registry.npmjs.org/torquez/$V" >/dev/null; then
+          # "npm view" asks the registry itself; a fresh package can still answer 404 to a plain curl for minutes
+          if npm view "torquez@$V" version >/dev/null 2>&1; then
             echo "torquez $V is already on npm"
-          else
-            npm install -g npm@latest
-            npm publish --access public
+            exit 0
           fi
+          npm install -g npm@latest
+          set +e
+          npm publish --access public > publish.log 2>&1
+          rc=$?
+          set -e
+          cat publish.log
+          # the version was published meanwhile (e.g. the first publish from the local machine): not an error
+          if [ $rc -ne 0 ] && grep -q "previously published" publish.log; then
+            echo "torquez $V is already on npm"
+            exit 0
+          fi
+          exit $rc
 
   crates:
     needs: test
@@ -98,9 +109,18 @@ jobs:
           V="${VERSION#v}"
           if curl -sf -A "torquez-release" "https://crates.io/api/v1/crates/torquez/$V" >/dev/null; then
             echo "torquez $V is already on crates.io"
-          else
-            cargo publish --allow-dirty
+            exit 0
           fi
+          set +e
+          cargo publish --allow-dirty > publish.log 2>&1
+          rc=$?
+          set -e
+          cat publish.log
+          if [ $rc -ne 0 ] && grep -q "already exists" publish.log; then
+            echo "torquez $V is already on crates.io"
+            exit 0
+          fi
+          exit $rc
 
   portable:
     needs: test
