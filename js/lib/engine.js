@@ -4,6 +4,7 @@
 
 const R_AIR = 287.0;
 const GAMMA = 1.32;
+const WOSCHNI_SCALE = 1.5;
 const FUELS = {
   petrol: [14.7, 43.5e6, 0.745],
   e85: [9.8, 29.2e6, 0.781],
@@ -38,10 +39,20 @@ function windowLift(theta, start, end, peak) {
   const v = Math.sin((Math.PI * u) / span);
   return peak * v * v;
 }
-const intakeLift = (e, th) => windowLift(th, -e.intake_open, 180 + e.intake_close, e.intake_lift);
-const exhaustLift = (e, th) => windowLift(th, 540 - e.exhaust_open, 720 + e.exhaust_close, e.exhaust_lift);
+function camPhase(e, rpm) {
+  if (rpm == null || ((e.vvt_intake || 0) <= 0 && (e.vvt_exhaust || 0) <= 0)) return [0, 0];
+  const span = Math.max(0.8 * e.redline - e.idle, 1);
+  const k = 1 - smoothstep(clamp((rpm - e.idle) / span, 0, 1));
+  return [(e.vvt_intake || 0) * k, (e.vvt_exhaust || 0) * k];
+}
+function timing(e, rpm) {
+  const [adv, ret] = camPhase(e, rpm);
+  return [e.intake_open + adv, e.intake_close - adv, e.exhaust_open - ret, e.exhaust_close + ret];
+}
+const intakeLift = (e, th, rpm) => { const [ivo, ivc] = timing(e, rpm); return windowLift(th, -ivo, 180 + ivc, e.intake_lift); };
+const exhaustLift = (e, th, rpm) => { const t = timing(e, rpm); return windowLift(th, 540 - t[2], 720 + t[3], e.exhaust_lift); };
 const intakeDuration = (e) => 180 + e.intake_open + e.intake_close;
-const overlap = (e) => e.intake_open + e.exhaust_close;
+const overlap = (e, rpm) => { const t = timing(e, rpm); return t[0] + t[3]; };
 
 function boostBar(ind, rpm, redline) {
   if (ind.kind === 'turbo') {
@@ -77,18 +88,24 @@ function machIndex(e, rpm) {
   return (ratio * meanPistonSpeed(e, rpm)) / (0.35 * 345);
 }
 
-const tunedRpm = (e) => clamp(1800 + (intakeDuration(e) - 200) * 35 + (450 - e.intake_runner) * 8, 1500, 12000);
+const tunedRpm = (e, rpm) => clamp(1800 + (intakeDuration(e) - 200) * 35 + (450 - e.intake_runner) * 8 +
+  (timing(e, rpm)[1] - e.intake_close) * 40, 1500, 12000);
 
 function volumetricEfficiency(e, rpm) {
   const dur = intakeDuration(e);
-  const peak = tunedRpm(e);
+  const peak = tunedRpm(e, rpm);
   const width = 2600 + (dur - 200) * 12;
   const u = (rpm - peak) / width;
   let ve = 0.66 + 0.3 * Math.exp(-u * u);
   const z = machIndex(e, rpm);
   if (z > 0.6) ve = ve / (1 + 1.6 * (z - 0.6) * (z - 0.6) + 0.4 * (z - 0.6));
-  const ov = overlap(e);
+  const ov = overlap(e, rpm);
   if (ov > 20) ve -= (ov - 20) * 0.004 * clamp(1 - rpm / peak, 0, 1);
+  if ((e.exhaust_primary || 0) > 0) {
+    const rx = 4.4e6 / e.exhaust_primary;
+    const a = (rpm - rx) / 1800, b = (rpm - rx * 0.62) / 900;
+    ve += 0.045 * Math.exp(-a * a) - 0.02 * Math.exp(-b * b);
+  }
   return clamp(ve, 0.2, 1.15);
 }
 
@@ -121,10 +138,12 @@ function runCycle(design, rpmIn, throttle = 1, step = 0.5) {
   if (e.fuel === 'diesel') lam = e.lambda_ / Math.max(throttle, 0.05);
   const mFuel = mAir / (afrS * lam);
   const etaComb = 0.98 * Math.min(1, lam);
-  const wall = 0.12 + 0.08 * clamp(3000 / rpm, 0, 1.5);
-  const qTotal = mFuel * lhv * etaComb * (1 - wall);
-  const ivc = 180 + e.intake_close;
-  const evo = 540 - e.exhaust_open;
+  const woschni = (e.heat_model || 'woschni') === 'woschni';
+  const wallT = e.wall_temp == null ? 450 : e.wall_temp;
+  const qTotal = woschni ? mFuel * lhv * etaComb : mFuel * lhv * etaComb * (1 - (0.12 + 0.08 * clamp(3000 / rpm, 0, 1.5)));
+  const tm = timing(e, rpm);
+  const ivc = 180 + tm[1];
+  const evo = 540 - tm[2];
   let start, wa, wm;
   if (e.fuel === 'diesel') { start = 360 - e.spark_advance + 6; wa = 6; wm = 1.6; }
   else { start = 360 - e.spark_advance; wa = 5; wm = 2; }
@@ -134,7 +153,10 @@ function runCycle(design, rpmIn, throttle = 1, step = 0.5) {
   const pExh = pAmb * (1 + 0.12 * Math.pow(rpm / 6000, 2)) + boost * 0.85e5;
   const dpIn = 0.05e5 * Math.pow(rpm / 6000, 2) * (0.4 + 0.6 * throttle);
   const n = Math.round(720 / step);
-  const pIvc = (mTotal * R_AIR * tCharge) / volume(g, ivc);
+  const vIvc = volume(g, ivc);
+  const pIvc = (mTotal * R_AIR * tCharge) / vIvc;
+  const sp = meanPistonSpeed(e, rpm);
+  const dt = step / (6 * rpm);
   let p = pMan - dpIn, pEvo = 0, work = 0, workGross = 0, pPrev = p, vPrev = volume(g, 0), qPrev = 0;
   let pMax = 0, thMax = 0, tMax = 0, tEvo = tCharge;
   for (let i = 0; i <= n; i++) {
@@ -150,7 +172,17 @@ function runCycle(design, rpmIn, throttle = 1, step = 0.5) {
       } else {
         const q = (qTotal * wiebe(th, start, duration, wa, wm)) / norm;
         const dq = q - qPrev, dv = v - vPrev;
-        p = p + ((GAMMA - 1) / v) * dq - (GAMMA * p / v) * dv;
+        let dqw = 0;
+        if (woschni) {
+          const tg = (p * v) / (mTotal * R_AIR);
+          const pMot = pIvc * Math.pow(vIvc / v, GAMMA);
+          let w = 2.28 * sp;
+          if (th >= start) w += ((3.24e-3 * g.vd * tCharge) / (pIvc * vIvc)) * Math.max(p - pMot, 0);
+          const h = 3.26 * Math.pow(g.bore, -0.2) * Math.pow(p / 1000, 0.8) * Math.pow(tg, -0.55) * Math.pow(w, 0.8);
+          const area = 2.2 * g.area + (Math.PI * g.bore * (v - g.vc)) / g.area;
+          dqw = WOSCHNI_SCALE * h * area * (tg - wallT) * dt;
+        }
+        p = p + ((GAMMA - 1) / v) * (dq - dqw) - (GAMMA * p / v) * dv;
         qPrev = q;
       }
       pEvo = p;

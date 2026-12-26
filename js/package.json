@@ -1,6 +1,6 @@
 {
   "name": "torquez",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "torquez engine model in JavaScript: four-stroke cycle, torque and power curves (the full desktop app is on PyPI: pip install torquez)",
   "main": "lib/index.js",
   "bin": { "torquez": "bin/torquez.js" },

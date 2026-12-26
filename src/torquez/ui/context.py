@@ -80,12 +80,16 @@ class Analysis:
     engine: E.EngineSummary
     report: V.Report
     gears: list[C.GearRow]
+    braking: list[V.BrakeFrame]
+    skidpad: V.Skidpad
+    lap: V.Lap
 
 
 def analyse(design: CarDesign) -> Analysis:
     rep = V.full_report(design)
     curve = E.torque_curve(design)
-    return Analysis(curve, rep.engine, rep, C.gear_table(design))
+    return Analysis(curve, rep.engine, rep, C.gear_table(design), V.braking_run(design), V.skidpad(design),
+                    V.lap(design, curve))
 
 
 class Context(QObject):
@@ -94,6 +98,7 @@ class Context(QObject):
     languageChanged = Signal()
     themeChanged = Signal()
     fileChanged = Signal()
+    compareChanged = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -102,6 +107,9 @@ class Context(QObject):
         self.path: str | None = None
         self.dirty = False
         self.analysis: Analysis = analyse(self.design)
+        self.compare: CarDesign | None = None
+        self.compare_name = ""
+        self.compare_analysis: Analysis | None = None
         self._undo: list[str] = []
         self._redo: list[str] = []
         self._snapshot = self.design.to_json()
@@ -188,6 +196,13 @@ class Context(QObject):
         self.dirty = True
         self.designChanged.emit()
         self.recompute_now()
+
+    # ------------------------------------------------------------ comparison
+    def set_compare(self, design: CarDesign | None, name: str = "") -> None:
+        self.compare = design
+        self.compare_name = name or (design.name if design else "")
+        self.compare_analysis = analyse(design) if design is not None else None
+        self.compareChanged.emit()
 
     # ------------------------------------------------------------ units
     def power(self, kw: float) -> tuple[float, str]:

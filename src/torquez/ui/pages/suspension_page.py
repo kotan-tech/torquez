@@ -251,13 +251,200 @@ class QuarterCarView(Canvas):
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 
+class RearAxleView(Canvas):
+    """The rear axle seen from behind, both wheels, with the body rolling in a corner."""
+
+    def __init__(self, ctx, page) -> None:
+        super().__init__(ctx, QRectF(-1300, -1600, 2600, 1800))
+        self.page = page
+
+    def paint_scene(self, p: QPainter) -> None:
+        d = self.ctx.design
+        b = d.body
+        s = d.suspension
+        ty = C.safe_tyre(d.tyres.rear)
+        R = ty.diameter / 2
+        W = ty.width
+        ht = b.track_rear / 2
+        roll = self.page.roll_deg
+        rr = math.radians(roll)
+        p.setPen(cpen(THEME.c("faint"), 1))
+        p.drawLine(QPointF(-1300, 0), QPointF(1300, 0))
+        # body, rotating about a roll centre 80 mm above the road
+        rc = QPointF(0, -80)
+        p.save()
+        p.translate(rc)
+        p.rotate(roll)
+        p.translate(-rc)
+        body = QPainterPath()
+        hw = b.width / 2
+        body.moveTo(-hw * 0.95, -b.ground_clearance - 120)
+        body.lineTo(-hw, -b.height * 0.5)
+        body.lineTo(-hw * 0.78, -b.height)
+        body.lineTo(hw * 0.78, -b.height)
+        body.lineTo(hw, -b.height * 0.5)
+        body.lineTo(hw * 0.95, -b.ground_clearance - 120)
+        body.closeSubpath()
+        p.setPen(cpen(THEME.c("line"), 1))
+        p.setBrush(THEME.c("accent", 150))
+        p.drawPath(body)
+        self.add_hit(body, "sprung", p)
+        glass = QPainterPath()
+        glass.moveTo(-hw * 0.82, -b.height * 0.62)
+        glass.lineTo(-hw * 0.68, -b.height * 0.95)
+        glass.lineTo(hw * 0.68, -b.height * 0.95)
+        glass.lineTo(hw * 0.82, -b.height * 0.62)
+        glass.closeSubpath()
+        p.setBrush(mix(THEME.c("accent2"), THEME.c("canvas"), 0.55))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPath(glass)
+        p.setBrush(THEME.c("bad", 220))
+        for side in (-1, 1):
+            p.drawRoundedRect(QRectF(side * hw * 0.88 - (0 if side > 0 else -0) - (120 if side > 0 else 0), -b.height * 0.56,
+                                     120, 60), 12, 12)
+        p.restore()
+
+        def on_body(x: float, y: float) -> QPointF:
+            dx, dy = x - rc.x(), y - rc.y()
+            return QPointF(rc.x() + dx * math.cos(rr) - dy * math.sin(rr), rc.y() + dx * math.sin(rr) + dy * math.cos(rr))
+
+        hubs = []
+        for side in (-1, 1):
+            c = QPointF(side * ht, -R)
+            hubs.append(c)
+            w = QPainterPath()
+            w.addRoundedRect(QRectF(c.x() - W / 2, -2 * R, W, 2 * R), 40, 40)
+            p.setPen(cpen(THEME.c("line"), 1))
+            p.setBrush(THEME.c("rubber"))
+            p.drawPath(w)
+            self.add_hit(w, "contact", p)
+            # spring + damper from hub to body
+            top = on_body(side * (ht - 160), -R - 430)
+            sp = spring_path(QPointF(c.x() - side * 160, c.y() - 40), top, 7, 45)
+            p.setPen(pen(THEME.c("accent2"), 7))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(sp)
+            self.add_hit(stroker_path(sp, 100), "spring", p)
+        kind = s.rear_type
+        L, Rh = hubs
+        if kind == "torsion_beam":
+            beam = QPainterPath()
+            beam.moveTo(L.x() + 120, L.y())
+            beam.cubicTo(-200, L.y() - roll * 6, 200, R_.y() + roll * 6 if (R_ := Rh) else 0, Rh.x() - 120, Rh.y())
+            p.setPen(pen(THEME.c("metal"), 36))
+            p.drawPath(beam)
+            self.add_hit(stroker_path(beam, 40), "torsion_beam", p)
+        elif kind == "multilink":
+            for c, side in ((L, -1), (Rh, 1)):
+                for k, (dy, bx) in enumerate(((-140, 380), (60, 420), (-20, 300))):
+                    a = QPointF(c.x() - side * 90, c.y() + dy)
+                    bpt = on_body(side * (ht - bx), -R + dy - 40)
+                    ln = QPainterPath()
+                    ln.moveTo(a)
+                    ln.lineTo(bpt)
+                    p.setPen(pen(THEME.c("metal") if k < 2 else THEME.c("warn"), 16 if k < 2 else 11))
+                    p.drawPath(ln)
+                    self.add_hit(stroker_path(ln, 24), "multilink", p)
+        else:
+            for c, side in ((L, -1), (Rh, 1)):
+                lo = QPainterPath()
+                lo.moveTo(c.x() - side * 90, c.y() + 90)
+                lo.lineTo(on_body(side * (ht - 450), -R + 90))
+                p.setPen(pen(THEME.c("metal"), 20))
+                p.drawPath(lo)
+                self.add_hit(stroker_path(lo, 26), "lower_arm", p)
+                up = QPainterPath()
+                up.moveTo(c.x() - side * 90, c.y() - 180)
+                if kind == "macpherson":
+                    up.lineTo(on_body(side * (ht - 200), -R - 520))
+                    pid = "strut"
+                else:
+                    up.lineTo(on_body(side * (ht - 380), -R - 160))
+                    pid = "upper_arm"
+                p.setPen(pen(THEME.c("metal_dark"), 18))
+                p.drawPath(up)
+                self.add_hit(stroker_path(up, 26), pid, p)
+        # anti-roll bar
+        arb = QPainterPath()
+        arb.moveTo(on_body(-ht + 260, -R + 20))
+        arb.lineTo(on_body(ht - 260, -R + 20))
+        p.setPen(pen(THEME.c("ok"), 9))
+        p.drawPath(arb)
+        self.add_hit(stroker_path(arb, 16), "arb", p)
+        p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DotLine))
+        p.setBrush(THEME.c("text"))
+        p.drawEllipse(rc, 14, 14)
+
+    def paint_overlay(self, p: QPainter) -> None:
+        d = self.ctx.design
+        self.label(p, QPointF(20, 28), t("v.rear") + " · " + t("e." + d.suspension.rear_type), THEME.c("accent"), 14, bold=True)
+        rows = [("a_y", f"{self.page.ay:+.2f} g"), ("roll", f"{self.page.roll_deg:+.2f}°"),
+                ("°/g", f"{C.roll_gradient(d):.2f}"), ("f_n R", f"{C.corner_rates(d, False).natural_freq:.2f} Hz")]
+        self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
+
+
+class BodyMotionView(Canvas):
+    """The whole car pitching under acceleration and braking, with the load moving between axles."""
+
+    def __init__(self, ctx, page) -> None:
+        super().__init__(ctx, QRectF(-700, -2200, 6000, 2700))
+        self.page = page
+
+    def prepare(self) -> None:
+        b = self.ctx.design.body
+        self.scene = QRectF(-700, -b.height - 700, b.length + 1400, b.height + 1300)
+
+    def paint_scene(self, p: QPainter) -> None:
+        from ..views.car_draw import cog_point, draw_car_side, draw_cog, wheel_centres
+        d = self.ctx.design
+        cg = cog_point(d)
+        fc, rc, rf, rr = wheel_centres(d)
+        pitch = self.page.pitch_deg
+        p.save()
+        p.translate(cg)
+        p.rotate(-pitch)
+        p.translate(-cg)
+        draw_car_side(p, d, None, 0.0, body_alpha=230, wheels=False, road=False)
+        p.restore()
+        p.setPen(cpen(THEME.c("faint"), 1))
+        p.drawLine(QPointF(-400, 0), QPointF(d.body.length + 400, 0))
+        from ..views.car_draw import draw_wheel
+        tf, trr = C.safe_tyre(d.tyres.front), C.safe_tyre(d.tyres.rear)
+        draw_wheel(p, fc, rf, tf.rim * 25.4 / 2, 0, self)
+        draw_wheel(p, rc, rr, trr.rim * 25.4 / 2, 0, self)
+        self.add_hit(draw_cog(p, cg, 40), "cog", p)
+        loads = C.loads(d, 0.0, self.page.ax * 9.81)
+        tot = loads.front + loads.rear
+        for c, w in ((fc, loads.front), (rc, loads.rear)):
+            h = 1100 * w / tot
+            p.setPen(pen(THEME.c("accent"), 26))
+            p.drawLine(QPointF(c.x(), 120), QPointF(c.x(), 120 + h * 0.5))
+        box = QPainterPath()
+        box.addRect(QRectF(0, -d.body.height, d.body.length, d.body.height))
+        self.add_hit(box, "sprung", p)
+        self._l = (fc, rc, loads)
+
+    def paint_overlay(self, p: QPainter) -> None:
+        fc, rc, loads = self._l
+        tot = loads.front + loads.rear
+        for c, w in ((fc, loads.front), (rc, loads.rear)):
+            q = self.map(c.x(), 120)
+            self.label(p, QPointF(q.x(), q.y() - 14), f"{w / 9.81:,.0f} kg · {w / tot * 100:.0f}%".replace(",", " "),
+                       THEME.c("accent"), 9, mono=True, align=Qt.AlignmentFlag.AlignHCenter, bg=True)
+        d = self.ctx.design
+        self.label(p, QPointF(20, 28), t("v.body_motion"), THEME.c("accent"), 14, bold=True)
+        rows = [("a_x", f"{self.page.ax:+.2f} g"), ("pitch", f"{self.page.pitch_deg:+.2f}°"),
+                ("pitch °/g", f"{C.pitch_gradient(d):.2f}"), ("roll °/g", f"{C.roll_gradient(d):.2f}")]
+        self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
+
+
 class SuspensionPage(Page):
     key = "suspension"
-    view_keys = ["v.geometry", "v.quarter"]
-    chart_keys = ["c.quarter", "c.camber"]
+    view_keys = ["v.geometry", "v.rear", "v.body_motion", "v.quarter"]
+    chart_keys = ["c.quarter", "c.camber", "c.bumpsteer"]
 
     def default_demo(self) -> dict[str, Any]:
-        return {"road": "bump", "speed": 30.0, "axle": "front", "amp": 70.0}
+        return {"road": "bump", "speed": 30.0, "axle": "front", "amp": 70.0, "g": 0.8}
 
     def spec(self) -> list[P]:
         return [
@@ -265,6 +452,7 @@ class SuspensionPage(Page):
             P("enum", "demo.road", options=["bump", "pothole", "step", "washboard", "speed_hump"], label="d.road", part="road"),
             P("float", "demo.speed", 5, 120, 1, "km/h", 0, label="d.speed"),
             P("float", "demo.amp", 10, 100, 1, "mm", 0, label="d.travel", part="camber"),
+            P("float", "demo.g", 0.1, 1.4, 0.05, "g", 2, label="d.g", part="arb"),
             P("group", label="pg.linkage"),
             P("enum", "suspension.front_type", options=["macpherson", "double_wishbone"], part="strut"),
             P("enum", "suspension.rear_type", options=["torsion_beam", "multilink", "double_wishbone", "macpherson"], part="sprung"),
@@ -289,6 +477,7 @@ class SuspensionPage(Page):
             P("float", "suspension.static_camber", -4, 1, 0.05, "°", 2, part="camber"),
             P("float", "suspension.caster", 0, 12, 0.1, "°", 1, part="camber"),
             P("float", "suspension.toe_front", -0.5, 0.5, 0.01, "°", 2, part="tie_rod"),
+            P("float", "suspension.tie_rod_offset", -20, 20, 0.5, "mm", 1, part="bump_steer"),
         ]
 
     def build(self) -> None:
@@ -296,12 +485,19 @@ class SuspensionPage(Page):
         self.travel = 0.0
         self.qi = 0
         self.run = C.quarter_car(self.ctx.design, True, self.demo["road"], float(self.demo["speed"]))
+        self.ay = 0.0
+        self.ax = 0.0
+        self.roll_deg = 0.0
+        self.pitch_deg = 0.0
         self.link = LinkageView(self.ctx, self)
+        self.rear = RearAxleView(self.ctx, self)
+        self.motion = BodyMotionView(self.ctx, self)
         self.quarter = QuarterCarView(self.ctx, self)
-        self.views = [self.link, self.quarter]
+        self.views = [self.link, self.rear, self.motion, self.quarter]
         self.c_q = Chart(self.ctx, "damper")
         self.c_cam = Chart(self.ctx, "camber")
-        self.charts = [self.c_q, self.c_cam]
+        self.c_bs = Chart(self.ctx, "bump_steer")
+        self.charts = [self.c_q, self.c_cam, self.c_bs]
 
     def _rerun(self) -> None:
         self.run = C.quarter_car(self.ctx.design, True, self.demo["road"], float(self.demo["speed"]))
@@ -324,6 +520,12 @@ class SuspensionPage(Page):
             self.qi = (self.qi + max(1, int(round(dt * 0.6 / step)))) % len(self.run.t)
             self.c_q.cursor_x = self.run.t[self.qi]
         self.c_cam.cursor_x = self.travel
+        self.c_bs.cursor_x = self.travel
+        g = float(self.demo.get("g", 0.8))
+        self.ay = g * math.sin(self.phase * 0.8)
+        self.ax = g * math.sin(self.phase * 0.6)
+        self.roll_deg = C.roll_gradient(self.ctx.design) * self.ay
+        self.pitch_deg = C.pitch_gradient(self.ctx.design) * self.ax
         self.refresh_views()
 
     def step(self, n: int) -> None:
@@ -344,7 +546,7 @@ class SuspensionPage(Page):
         self.refresh_views()
 
     def progress(self) -> tuple[float, str]:
-        if self.view_stack.currentIndex() == 1 and self.run.t:
+        if self.view_stack.currentIndex() == 3 and self.run.t:
             return self.qi / max(1, len(self.run.t) - 1), f"t {self.run.t[self.qi]:.3f} s"
         return (self.phase % (2 * math.pi)) / (2 * math.pi), f"{t('d.travel')} {self.travel:+.0f} mm"
 
@@ -370,6 +572,12 @@ class SuspensionPage(Page):
         cc2 = C.camber_curve(d)
         d.suspension.front_type = orig
         c.series.append(Series(t("e." + other), [a for a, _ in cc2], [b for _, b in cc2], "dim", width=1.2, dash=True))
+        bs = C.bump_steer_curve(d)
+        c = self.c_bs
+        c.clear()
+        c.title = t("c.bumpsteer")
+        c.xlabel, c.ylabel = t("ax.travel"), "toe °"
+        c.series = [Series("toe", [a for a, _ in bs], [b for _, b in bs], "accent", width=2.2)]
         self.refresh_views()
 
     def live_values(self, pid: str) -> list[tuple[str, str]]:
@@ -382,6 +590,8 @@ class SuspensionPage(Page):
                     ("hop F / R", f"{f.wheel_hop:.1f} / {r.wheel_hop:.1f} Hz"),
                     ("roll", f"{C.roll_gradient(d):.2f} °/g"),
                     ("balance", f"{C.understeer_balance(d):+.3f}")]
+        if pid == "bump_steer":
+            return [(f"{a:+.0f} mm", f"{b:+.3f}°") for a, b in C.bump_steer_curve(d, -80, 80, 5)]
         if pid == "camber":
             return [(f"{a:+.0f} mm", f"{b:+.2f}°") for a, b in C.camber_curve(d, -80, 80, 5)]
         return []

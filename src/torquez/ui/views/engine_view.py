@@ -394,7 +394,7 @@ class EngineCutaway(Canvas):
             for k in range(0, 361, 4):
                 phi = math.radians(k)
                 cyc_angle = (local + 2.0 * k) % 720.0   # cam turns at half crank speed
-                rr = base + cam_lift_fn(e, cyc_angle)
+                rr = base + cam_lift_fn(e, cyc_angle, self.page.rpm)
                 a_ = facing + phi
                 pt = QPointF(cam_c.x() + rr * math.cos(a_), cam_c.y() + rr * math.sin(a_))
                 if k == 0:
@@ -609,7 +609,8 @@ class CylinderStrip(Canvas):
 
     def paint_overlay(self, p: QPainter) -> None:
         e = self.ctx.design.engine
-        order = "–".join(str(c) for c in E.firing_order(e))
+        order = "–".join(str(c) for c in E.firing_sequence(e))
+        order += "   (" + " / ".join(f"{x:.0f}°" for x in E.firing_intervals(e)) + ")"
         self.label(p, QPointF(20, 24), f"{t('p.layout')}: {t('e.' + e.layout)} {e.cylinders}   ·   "
                    f"{knowledge_title('firing')}: {order}", THEME.c("text"), 10, bold=True, bg=True)
         self.label(p, QPointF(20, 46), f"θ = {self.page.theta % 720:6.1f}°", THEME.c("dim"), 9, mono=True, bg=True)

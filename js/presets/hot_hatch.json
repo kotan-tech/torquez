@@ -15,7 +15,7 @@
       "fuel": "petrol",
       "octane": 98.0,
       "lambda_": 0.82,
-      "spark_advance": 11.0,
+      "spark_advance": 9.0,
       "burn_duration": 52.0,
       "valves_per_cylinder": 4,
       "intake_valve_diameter": 33.0,
@@ -31,16 +31,23 @@
       "rod_mass": 560.0,
       "redline": 6800.0,
       "idle": 800.0,
-      "flywheel_inertia": 0.12
+      "flywheel_inertia": 0.12,
+      "crank": "even",
+      "vvt_intake": 40.0,
+      "vvt_exhaust": 30.0,
+      "exhaust_primary": 0.0,
+      "heat_model": "woschni",
+      "wall_temp": 450.0
     },
     "induction": {
       "kind": "turbo",
-      "boost": 1.2,
+      "boost": 1.0,
       "spool_start": 1500.0,
       "spool_full": 2600.0,
       "intercooler": 0.78,
       "ambient_temp": 25.0,
-      "ambient_pressure": 1.013
+      "ambient_pressure": 1.013,
+      "lag": 0.8
     },
     "transmission": {
       "kind": "dct",
@@ -157,7 +164,8 @@
       "upright": 300.0,
       "static_camber": -1.0,
       "caster": 6.0,
-      "toe_front": 0.05
+      "toe_front": 0.05,
+      "tie_rod_offset": 4.0
     },
     "brakes": {
       "disc_front": 340.0,

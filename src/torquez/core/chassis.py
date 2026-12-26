@@ -436,6 +436,36 @@ def camber_curve(design: CarDesign, lo: float = -80.0, hi: float = 80.0, n: int 
     return out
 
 
+def bump_steer(design: CarDesign, travel: float) -> float:
+    """Toe change (deg, + = toe-in) of a front wheel at a wheel travel (mm).
+
+    A tie rod whose inner pivot is not on the line through the arm pivots sweeps a different arc
+    from the arm, so the wheel steers as it moves up and down."""
+    s = design.suspension
+    arm = s.lower_arm if s.front_type == "macpherson" else (s.lower_arm + s.upper_arm) / 2.0
+    steer_arm = 140.0
+    lin = math.degrees(math.atan(s.tie_rod_offset * travel / (arm * steer_arm)))
+    quad = 2.0e-5 * travel * travel * (1.0 if s.front_type == "macpherson" else 0.5)
+    return lin - quad
+
+
+def bump_steer_curve(design: CarDesign, lo: float = -80.0, hi: float = 80.0, n: int = 33) -> list[tuple[float, float]]:
+    return [(lo + (hi - lo) * i / (n - 1), bump_steer(design, lo + (hi - lo) * i / (n - 1))) for i in range(n)]
+
+
+def pitch_gradient(design: CarDesign) -> float:
+    """Body pitch in degrees per g of longitudinal acceleration (nose up under acceleration)."""
+    b = design.body
+    kf = corner_rates(design, True).spring
+    kr = corner_rates(design, False).spring
+    L = b.wheelbase / 1000.0
+    a = L * (1.0 - b.front_weight)       # CoG to front axle
+    c = L * b.front_weight               # CoG to rear axle
+    k_pitch = 2.0 * kf * a * a + 2.0 * kr * c * c
+    m = total_mass(design)
+    return math.degrees(m * G * (b.cog_height / 1000.0) / k_pitch)
+
+
 def roll_gradient(design: CarDesign) -> float:
     """Body roll in degrees per g of lateral acceleration."""
     s = design.suspension

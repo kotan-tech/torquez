@@ -39,8 +39,8 @@ class GearboxCutaway(Canvas):
         d = self.ctx.design
         tr = d.transmission
         gears = tr.gears
-        sel = int(self.page.demo["gear"])
-        clutch = float(self.page.demo["clutch"])
+        sel = int(self.page.engaged)
+        clutch = float(self.page.clutch_now())
         ang_in = self.page.angle
         y_main = -CD / 2
         y_ctr = CD / 2
@@ -121,12 +121,22 @@ class GearboxCutaway(Canvas):
         # synchro sleeves between pairs (1-2, 3-4, 5-6 ...)
         for k in range(0, len(gears), 2):
             gx = 120 + 70 * k + 35
-            target = 0.0
-            if sel == k + 1:
-                target = -1.0
-            elif sel == k + 2:
-                target = 1.0
-            sx = gx + target * 12
+            sx = gx + self.page.sleeves.get(k, 0.0) * 12
+            target = self.page.sleeves.get(k, 0.0)
+            if self.page.syncing == k:
+                # synchro cone slipping: friction ring glows while the speeds are pulled together
+                side = -1 if self.page.sync_dir < 0 else 1
+                cone = QPainterPath()
+                cx_ = gx + side * 22
+                cone.moveTo(cx_, y_main - 30)
+                cone.lineTo(cx_ + side * 8, y_main - 22)
+                cone.lineTo(cx_ + side * 8, y_main + 22)
+                cone.lineTo(cx_, y_main + 30)
+                cone.closeSubpath()
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(THEME.c("warn", 210))
+                p.drawPath(cone)
+                self.add_hit(cone, "synchro", p)
             hub = QPainterPath()
             hub.addRect(QRectF(gx - 9, y_main - 26, 18, 52))
             sleeve = QPainterPath()
@@ -200,7 +210,7 @@ class GearboxCutaway(Canvas):
 
     def paint_overlay(self, p: QPainter) -> None:
         d = self.ctx.design
-        sel = int(self.page.demo["gear"])
+        sel = int(self.page.engaged)
         rpm = float(self.page.demo["rpm"])
         g = d.transmission.gears
         txt = "N" if sel == 0 else f"{sel}"
@@ -218,8 +228,10 @@ class GearboxCutaway(Canvas):
                      ("v", f"{C.speed_at(d, rpm, sel) * 3.6:.0f} km/h")]
         rows.append(("clutch cap.", f"{C.clutch_capacity(d):.0f} Nm"))
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
-        if float(self.page.demo["clutch"]) > 0.5:
+        if self.page.clutch_now() > 0.5:
             self.label(p, QPointF(20, 54), t("d.clutch") + " ↓", THEME.c("warn"), 9, bold=True)
+        if self.page.syncing is not None:
+            self.label(p, QPointF(20, 76), t("d.syncing"), THEME.c("warn"), 9, bold=True)
 
 
 class GearMesh(Canvas):
@@ -273,19 +285,238 @@ class GearMesh(Canvas):
                    THEME.c("dim"), 9, mono=True)
 
 
+class DCTView(Canvas):
+    """Dual-clutch gearbox: odd gears on the inner input shaft (clutch K1), even gears on the
+    hollow outer shaft (K2). The next gear waits pre-selected; a shift swaps the clutches."""
+
+    def __init__(self, ctx, page) -> None:
+        super().__init__(ctx, QRectF(-200, -190, 900, 380))
+        self.page = page
+
+    def paint_scene(self, p: QPainter) -> None:
+        d = self.ctx.design
+        gears = d.transmission.gears
+        n = len(gears)
+        cur = max(1, int(self.page.engaged))
+        target = max(1, int(self.page.demo["gear"]))
+        blend = self.page.dct_blend if target != cur or self.page.shift_phase else 1.0
+        active_odd = (target if blend >= 0.5 else cur) % 2 == 1
+        k1 = (blend if target % 2 == 1 else 1 - blend) if target != cur else (1.0 if cur % 2 == 1 else 0.0)
+        k2 = 1.0 - k1
+        flow = THEME.c("accent")
+        y_in, y_out = -55.0, 70.0
+        # clutches K1 (outer ring, odd) and K2 (inner ring, even)
+        for i, (lab, eng, r_, pid) in enumerate((("K1", k1, 120.0, "dct"), ("K2", k2, 90.0, "dct"))):
+            x0 = -170 + i * 40
+            pack = QPainterPath()
+            for j in range(6):
+                pack.addRect(QRectF(x0 + j * 5, y_in - r_, 3, 2 * r_))
+            col = mix(THEME.c("exhaust"), flow, eng)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col)
+            p.drawPath(pack)
+            self.add_hit(stroker_path(pack, 6), pid, p)
+        # shafts: inner (odd) long, outer hollow (even) short
+        inner = QPainterPath()
+        inner.addRect(QRectF(-140, y_in - 6, 760, 12))
+        outer = QPainterPath()
+        outer.addRect(QRectF(-100, y_in - 14, 330, 28))
+        outer = outer.subtracted(inner)
+        p.setPen(cpen(THEME.c("line"), 1))
+        p.setBrush(mix(THEME.c("metal"), flow, 0.6 * k1))
+        p.drawPath(inner)
+        p.setBrush(mix(THEME.c("metal_dark"), flow, 0.6 * k2))
+        p.drawPath(outer)
+        self.add_hit(inner, "input_shaft", p)
+        self.add_hit(outer, "input_shaft", p)
+        out = QPainterPath()
+        out.addRect(QRectF(-60, y_out - 8, 720, 16))
+        p.setBrush(mix(THEME.c("metal"), flow, 0.5))
+        p.drawPath(out)
+        self.add_hit(out, "output_shaft", p)
+        # gear pairs: even gears on the outer shaft (left), odd gears on the inner shaft (right)
+        evens = [g for g in range(2, n + 1, 2)]
+        odds = [g for g in range(1, n + 1, 2)]
+        xs = {}
+        for i, g in enumerate(evens):
+            xs[g] = -40 + i * 75
+        for i, g in enumerate(odds):
+            xs[g] = 270 + i * 75
+        for g, x in xs.items():
+            ratio = gears[g - 1]
+            r_out = 125 * ratio / (1 + ratio)
+            r_in = 125 - r_out
+            engaged = g == cur or g == target
+            col = mix(THEME.c("metal"), flow, 0.55) if engaged else THEME.c("metal")
+            for yy, rr in ((y_in, r_in * 0.5), (y_out, r_out * 0.5)):
+                gp = QPainterPath()
+                gp.addRoundedRect(QRectF(x - 10, yy - rr, 20, 2 * rr), 2, 2)
+                p.setPen(cpen(THEME.c("line"), 1))
+                p.setBrush(col)
+                p.drawPath(gp)
+                self.add_hit(gp, "gear_pair", p)
+            q = self.map(x, y_out + 62)
+            _ = q
+        self._xs = xs
+        self._y = (y_in, y_out)
+        self._k = (k1, k2)
+        _ = active_odd
+
+    def paint_overlay(self, p: QPainter) -> None:
+        cur = max(1, int(self.page.engaged))
+        target = max(1, int(self.page.demo["gear"]))
+        k1, k2 = self._k
+        for g, x in self._xs.items():
+            q = self.map(x, self._y[1] + 70)
+            col = THEME.c("accent") if g == cur else THEME.c("warn") if g == target and g != cur else THEME.c("dim")
+            self.label(p, QPointF(q.x(), q.y()), f"{g}", col, 11, mono=True, bold=True, align=Qt.AlignmentFlag.AlignHCenter)
+        self.label(p, QPointF(20, 28), t("v.dct"), THEME.c("accent"), 14, bold=True)
+        self.label(p, QPointF(20, 52), f"K1 (1-3-5…) {k1 * 100:3.0f}%   ·   K2 (2-4-6…) {k2 * 100:3.0f}%", THEME.c("dim"), 9.5, mono=True)
+        nxt = target if target != cur else (cur + 1 if cur < len(self.ctx.design.transmission.gears) else cur - 1)
+        self.label(p, QPointF(20, 74), f"{t('r.gear')} {cur} → {t('d.preselected')} {nxt}", THEME.c("text"), 9.5, mono=True)
+
+
+class PlanetaryView(Canvas):
+    """A simple planetary gear set as used in automatic gearboxes: sun, three planets on a carrier,
+    and the ring gear. Holding or driving different members gives reduction, direct drive,
+    overdrive or reverse."""
+
+    S, P, R = 30, 21, 72
+
+    MODES = {
+        # name: (input, held, output)
+        "low": ("sun", "ring", "carrier"),
+        "direct": ("sun", "lock", "carrier"),
+        "overdrive": ("carrier", "sun", "ring"),
+        "reverse": ("sun", "carrier", "ring"),
+    }
+
+    def __init__(self, ctx, page) -> None:
+        super().__init__(ctx, QRectF(-260, -230, 760, 460))
+        self.page = page
+
+    def mode(self) -> str:
+        g = int(self.page.engaged)
+        n = len(self.ctx.design.transmission.gears)
+        if g == 0:
+            return "reverse" if self.page.demo.get("reverse", False) else "low"
+        if g == 1:
+            return "low"
+        if g >= n:
+            return "overdrive"
+        return "direct" if g == n - 1 or g > n // 2 else "low"
+
+    def speeds(self, mode: str, w_in: float) -> tuple[float, float, float]:
+        """(sun, carrier, ring) angular speeds from Willis: S·ws + R·wr = (S+R)·wc."""
+        S, R = self.S, self.R
+        inp, held, _ = self.MODES[mode]
+        if held == "lock":
+            return w_in, w_in, w_in
+        ws = wc = wr = 0.0
+        if inp == "sun":
+            ws = w_in
+        elif inp == "carrier":
+            wc = w_in
+        if held == "ring":
+            wc = S * ws / (S + R)
+        elif held == "sun":
+            wr = (S + R) * wc / R
+        elif held == "carrier":
+            wr = -S * ws / R
+        return ws, wc, wr
+
+    def paint_scene(self, p: QPainter) -> None:
+        m = self.mode()
+        a = self.page.angle
+        ws, wc, wr = self.speeds(m, 1.0)
+        mod = 2.6
+        rs, rp, rr = self.S * mod / 2, self.P * mod / 2, self.R * mod / 2
+        inp, held, out = self.MODES[m]
+        flow = THEME.c("accent")
+
+        def colour(member: str) -> object:
+            if member == inp:
+                return mix(THEME.c("metal"), flow, 0.65)
+            if member == out:
+                return mix(THEME.c("metal"), THEME.c("accent2"), 0.6)
+            if member == held or held == "lock":
+                return mix(THEME.c("metal_dark"), THEME.c("bad"), 0.35)
+            return THEME.c("metal")
+
+        ring_outer = QPainterPath()
+        ring_outer.addEllipse(QPointF(0, 0), rr + 24, rr + 24)
+        ring_teeth = gear_path(0, 0, rr + 2 * mod, rr - mod * 0.9, self.R, a * wr)
+        ring = ring_outer.subtracted(ring_teeth)
+        p.setPen(cpen(THEME.c("line"), 1))
+        p.setBrush(colour("ring"))
+        p.drawPath(ring)
+        self.add_hit(ring, "ring_gear_auto", p)
+        carrier_a = a * wc
+        car = QPainterPath()
+        for k in range(3):
+            ang = carrier_a + k * 2 * math.pi / 3
+            c = QPointF((rs + rp) * math.cos(ang), (rs + rp) * math.sin(ang))
+            car.addEllipse(c, 10, 10)
+        tri = QPainterPath()
+        pts = [QPointF((rs + rp) * math.cos(carrier_a + k * 2 * math.pi / 3), (rs + rp) * math.sin(carrier_a + k * 2 * math.pi / 3))
+               for k in range(3)]
+        tri.moveTo(pts[0])
+        tri.lineTo(pts[1])
+        tri.lineTo(pts[2])
+        tri.closeSubpath()
+        p.setBrush(colour("carrier"))
+        p.setOpacity(0.55)
+        p.drawPath(stroker_path(tri, 18))
+        p.setOpacity(1.0)
+        self.add_hit(stroker_path(tri, 18), "carrier", p)
+        # planets spin relative to the carrier: (wr - wc) * R / P
+        w_pl = (wr - wc) * self.R / self.P
+        for k, c in enumerate(pts):
+            gp = gear_path(c.x(), c.y(), rp - mod * 1.1, rp + mod, self.P, a * (wc + w_pl) + k)
+            p.setBrush(THEME.c("metal"))
+            p.setPen(cpen(THEME.c("line"), 1))
+            p.drawPath(gp)
+            p.setBrush(colour("carrier"))
+            p.drawEllipse(c, 7, 7)
+            self.add_hit(gp, "planets", p)
+        sun = gear_path(0, 0, rs - mod * 1.1, rs + mod, self.S, a * ws)
+        p.setBrush(colour("sun"))
+        p.drawPath(sun)
+        p.setBrush(THEME.c("canvas"))
+        p.drawEllipse(QPointF(0, 0), 9, 9)
+        self.add_hit(sun, "sun_gear", p)
+        # marker spokes to follow rotation
+        for (ang, r_, col) in ((a * ws, rs * 0.7, flow), (a * wr, rr + 12, THEME.c("accent2"))):
+            p.setPen(pen(col, 3))
+            p.drawLine(QPointF(r_ * 0.6 * math.cos(ang), r_ * 0.6 * math.sin(ang)), QPointF(r_ * math.cos(ang), r_ * math.sin(ang)))
+
+    def paint_overlay(self, p: QPainter) -> None:
+        m = self.mode()
+        ws, wc, wr = self.speeds(m, 1.0)
+        inp, held, out = self.MODES[m]
+        w_out = {"sun": ws, "carrier": wc, "ring": wr}[out]
+        ratio = 1.0 / w_out if abs(w_out) > 1e-9 else 0.0
+        self.label(p, QPointF(20, 28), t("v.planetary") + " · " + t("pl." + m), THEME.c("accent"), 14, bold=True)
+        rows = [(t("pl.input"), t("pl." + inp)), (t("pl.held"), t("pl." + held)), (t("pl.output"), t("pl." + out)),
+                ("i", f"{ratio:+.3f}"), ("z S/P/R", f"{self.S}/{self.P}/{self.R}"),
+                ("ω s/c/r", f"{ws:+.2f} / {wc:+.2f} / {wr:+.2f}")]
+        self.hud(p, self.width() - 224, 16, rows, title=t("g.values").upper(), width=208)
+
+
 class TransmissionPage(Page):
     key = "transmission"
-    view_keys = ["v.cutaway", "v.mesh"]
+    view_keys = ["v.cutaway", "v.mesh", "v.dct", "v.planetary"]
     chart_keys = ["c.gearchart", "c.traction"]
 
     def default_demo(self) -> dict[str, Any]:
-        return {"gear": 1, "clutch": 0.0, "rpm": 2500.0}
+        return {"gear": 1, "clutch": 0.0, "rpm": 2500.0, "auto_shift": True}
 
     def spec(self) -> list[P]:
         n = len(self.ctx.design.transmission.gears)
         return [
             P("group", label="pg.demo"),
             P("int", "demo.gear", 0, n, 1, "", label="d.gear", part="synchro"),
+            P("bool", "demo.auto_shift", label="d.auto_shift", part="synchro"),
             P("float", "demo.clutch", 0, 1, 0.01, "%", 0, label="d.clutch", part="clutch_disc", scale=100),
             P("float", "demo.rpm", 800, 9000, 50, "rpm", 0, label="pb.rpm", part="input_shaft"),
             P("group", label="pg.gearbox"),
@@ -312,9 +543,22 @@ class TransmissionPage(Page):
 
     def build(self) -> None:
         self.angle = 0.0
+        self.engaged = int(self.demo["gear"])
+        self.sleeves: dict[int, float] = {}
+        self._sleeve_targets()
+        self.sleeves = dict(self._targets)
+        self.shift_phase = ""          # "" | clutch_in | select | clutch_out
+        self.shift_t = 0.0
+        self.anim_clutch = 0.0
+        self.syncing: int | None = None
+        self.sync_dir = 0
+        self.auto_t = 0.0
+        self.dct_blend = 1.0
         self.cut = GearboxCutaway(self.ctx, self)
         self.mesh = GearMesh(self.ctx, self)
-        self.views = [self.cut, self.mesh]
+        self.dct = DCTView(self.ctx, self)
+        self.planet = PlanetaryView(self.ctx, self)
+        self.views = [self.cut, self.mesh, self.dct, self.planet]
         self.c_gear = Chart(self.ctx, "gearchart")
         self.c_trac = Chart(self.ctx, "traction_chart")
         self.charts = [self.c_gear, self.c_trac]
@@ -333,9 +577,74 @@ class TransmissionPage(Page):
             self.inspector.build()
         self.refresh_views()
 
+    # ------------------------------------------------------------- shift sequence
+    def _sleeve_targets(self, gear: int | None = None) -> None:
+        gear = self.engaged if gear is None else gear
+        n = len(self.ctx.design.transmission.gears)
+        self._targets = {}
+        for k in range(0, n, 2):
+            v = 0.0
+            if gear == k + 1:
+                v = -1.0
+            elif gear == k + 2:
+                v = 1.0
+            self._targets[k] = v
+
+    def clutch_now(self) -> float:
+        return max(float(self.demo["clutch"]), self.anim_clutch)
+
+    def _advance_shift(self, dt: float) -> None:
+        target = int(self.demo["gear"])
+        kind = self.ctx.design.transmission.kind
+        if not self.shift_phase and target != self.engaged:
+            self.shift_phase = "clutch_in"
+            self.shift_t = 0.0
+            self.dct_blend = 0.0
+        if not self.shift_phase:
+            return
+        self.shift_t += dt
+        if self.shift_phase == "clutch_in":
+            self.anim_clutch = min(1.0, self.shift_t / 0.3)
+            if self.shift_t >= 0.3:
+                self.shift_phase, self.shift_t = "select", 0.0
+                self._sleeve_targets(0)          # through neutral first
+        elif self.shift_phase == "select":
+            self._sleeve_targets(0 if self.shift_t < 0.25 else target)
+            done = True
+            self.syncing = None
+            for k, goal in self._targets.items():
+                cur = self.sleeves.get(k, 0.0)
+                step = dt / 0.22
+                nxt = cur + max(-step, min(step, goal - cur))
+                if goal != 0.0 and 0.15 < abs(nxt) < 0.75:
+                    self.syncing = k
+                    self.sync_dir = int(goal)
+                    nxt = cur + (nxt - cur) * 0.35     # the cone holds the sleeve back while speeds match
+                self.sleeves[k] = nxt
+                if abs(nxt - goal) > 1e-3:
+                    done = False
+            if done and self.shift_t > 0.3:
+                self.engaged = target
+                self.syncing = None
+                self.shift_phase, self.shift_t = "clutch_out", 0.0
+        elif self.shift_phase == "clutch_out":
+            self.anim_clutch = max(0.0, 1.0 - self.shift_t / 0.35)
+            if self.shift_t >= 0.35:
+                self.anim_clutch = 0.0
+                self.shift_phase = ""
+        if kind == "dct":
+            self.dct_blend = min(1.0, self.dct_blend + dt / 0.25)
+
     def tick(self, dt: float) -> None:
-        if float(self.demo["clutch"]) <= 0.5 or True:
-            self.angle += float(self.demo["rpm"]) / 60.0 * 2 * math.pi * dt * 0.02
+        self.angle += float(self.demo["rpm"]) / 60.0 * 2 * math.pi * dt * 0.02 * (1.0 - 0.9 * self.clutch_now())
+        if self.demo.get("auto_shift", False) and not self.shift_phase:
+            self.auto_t += dt
+            if self.auto_t > 2.2:
+                self.auto_t = 0.0
+                n = len(self.ctx.design.transmission.gears)
+                self.demo["gear"] = int(self.demo["gear"]) % n + 1
+                self.inspector.refresh()
+        self._advance_shift(dt)
         self.refresh_views()
 
     def step(self, n: int) -> None:

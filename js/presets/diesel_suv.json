@@ -31,7 +31,13 @@
       "rod_mass": 560.0,
       "redline": 4800.0,
       "idle": 780.0,
-      "flywheel_inertia": 0.12
+      "flywheel_inertia": 0.12,
+      "crank": "even",
+      "vvt_intake": 0.0,
+      "vvt_exhaust": 0.0,
+      "exhaust_primary": 0.0,
+      "heat_model": "woschni",
+      "wall_temp": 450.0
     },
     "induction": {
       "kind": "turbo",
@@ -40,7 +46,8 @@
       "spool_full": 2000.0,
       "intercooler": 0.8,
       "ambient_temp": 25.0,
-      "ambient_pressure": 1.013
+      "ambient_pressure": 1.013,
+      "lag": 0.8
     },
     "transmission": {
       "kind": "automatic",
@@ -159,7 +166,8 @@
       "upright": 300.0,
       "static_camber": -1.0,
       "caster": 6.0,
-      "toe_front": 0.05
+      "toe_front": 0.05,
+      "tie_rod_offset": 4.0
     },
     "brakes": {
       "disc_front": 345.0,

@@ -14,9 +14,10 @@ def hot_hatch() -> CarDesign:
     d = CarDesign(name="Hot Hatch 2.0T")
     e = d.engine
     e.bore, e.stroke, e.rod_length, e.compression_ratio = 82.5, 92.8, 144.0, 9.6
-    e.spark_advance, e.lambda_, e.redline, e.octane = 11.0, 0.82, 6800.0, 98.0
+    e.spark_advance, e.lambda_, e.redline, e.octane = 9.0, 0.82, 6800.0, 98.0
+    e.vvt_intake, e.vvt_exhaust = 40.0, 30.0
     e.intake_runner = 300.0
-    d.induction.kind, d.induction.boost = "turbo", 1.2
+    d.induction.kind, d.induction.boost = "turbo", 1.0
     d.induction.spool_start, d.induction.spool_full, d.induction.intercooler = 1500.0, 2600.0, 0.78
     d.transmission.kind = "dct"
     d.transmission.gears = [3.56, 2.53, 1.68, 1.02, 0.79, 0.64]
@@ -47,7 +48,8 @@ def muscle_v8() -> CarDesign:
     e = d.engine
     e.layout, e.cylinders, e.bank_angle = "v", 8, 90.0
     e.bore, e.stroke, e.rod_length, e.compression_ratio = 93.0, 92.7, 150.7, 11.0
-    e.redline, e.spark_advance, e.burn_duration = 7400.0, 22.0, 50.0
+    e.redline, e.spark_advance, e.burn_duration = 7400.0, 20.0, 50.0
+    e.vvt_intake, e.vvt_exhaust, e.exhaust_primary = 50.0, 50.0, 760.0
     e.intake_valve_diameter, e.exhaust_valve_diameter = 37.0, 31.0
     e.intake_lift, e.exhaust_lift = 12.0, 11.0
     e.intake_open, e.intake_close, e.exhaust_open, e.exhaust_close = 16.0, 56.0, 58.0, 14.0
@@ -121,9 +123,10 @@ def boxer_awd() -> CarDesign:
     e = d.engine
     e.layout = "boxer"
     e.bore, e.stroke, e.rod_length, e.compression_ratio = 99.5, 79.0, 130.5, 8.2
-    e.spark_advance, e.lambda_, e.octane, e.redline = 16.0, 0.80, 98.0, 6700.0
+    e.spark_advance, e.lambda_, e.octane, e.redline = 14.0, 0.80, 98.0, 6700.0
+    e.vvt_intake = 35.0
     e.intake_runner = 320.0
-    d.induction.kind, d.induction.boost = "turbo", 1.05
+    d.induction.kind, d.induction.boost = "turbo", 0.9
     d.induction.spool_start, d.induction.spool_full = 2400.0, 3600.0
     d.transmission.gears = [3.64, 2.24, 1.52, 1.14, 0.97, 0.76]
     d.transmission.final_drive = 3.90
@@ -153,9 +156,10 @@ def inline6_sedan() -> CarDesign:
     e = d.engine
     e.cylinders = 6
     e.bore, e.stroke, e.rod_length, e.compression_ratio = 82.0, 94.6, 144.4, 10.2
-    e.spark_advance, e.lambda_, e.redline, e.octane = 13.0, 0.84, 7000.0, 98.0
+    e.spark_advance, e.lambda_, e.redline, e.octane = 12.0, 0.84, 7000.0, 98.0
+    e.vvt_intake, e.vvt_exhaust = 50.0, 40.0
     e.flywheel_inertia = 0.16
-    d.induction.kind, d.induction.boost = "turbo", 0.75
+    d.induction.kind, d.induction.boost = "turbo", 0.6
     d.induction.spool_start, d.induction.spool_full = 1400.0, 2400.0
     d.transmission.kind = "automatic"
     d.transmission.gears = [5.00, 3.20, 2.14, 1.72, 1.31, 1.00, 0.82, 0.64]
@@ -183,7 +187,8 @@ def roadster() -> CarDesign:
     d = CarDesign(name="Roadster 1.6")
     e = d.engine
     e.bore, e.stroke, e.rod_length, e.compression_ratio = 78.0, 83.6, 133.0, 11.5
-    e.redline, e.spark_advance = 7500.0, 22.0
+    e.redline, e.spark_advance = 7500.0, 20.0
+    e.vvt_intake, e.exhaust_primary = 30.0, 680.0
     e.intake_runner = 280.0
     e.intake_open, e.intake_close, e.exhaust_open, e.exhaust_close = 14.0, 54.0, 54.0, 12.0
     e.flywheel_inertia = 0.09

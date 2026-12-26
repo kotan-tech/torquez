@@ -79,7 +79,7 @@ def draw_wheel(p: QPainter, c: QPointF, r: float, rim: float, angle: float, canv
 
 
 def draw_car_side(p: QPainter, design, canvas=None, wheel_angle: float = 0.0, body_alpha: int = 255,
-                  ghost: bool = False) -> QPainterPath:
+                  ghost: bool = False, wheels: bool = True, road: bool = True) -> QPainterPath:
     b = design.body
     body = smooth_profile_path(design)
     fc, rc, rf, rr = wheel_centres(design)
@@ -122,8 +122,21 @@ def draw_car_side(p: QPainter, design, canvas=None, wheel_angle: float = 0.0, bo
         canvas.add_hit(shell, "profile", p)
     tf_ = C.safe_tyre(design.tyres.front)
     tr_ = C.safe_tyre(design.tyres.rear)
-    draw_wheel(p, fc, rf, tf_.rim * 25.4 / 2, wheel_angle, canvas)
-    draw_wheel(p, rc, rr, tr_.rim * 25.4 / 2, wheel_angle * rf / rr, canvas)
+    if wheels:
+        draw_wheel(p, fc, rf, tf_.rim * 25.4 / 2, wheel_angle, canvas)
+        draw_wheel(p, rc, rr, tr_.rim * 25.4 / 2, wheel_angle * rf / rr, canvas)
+    # lights
+    lamp = QPainterPath()
+    lamp.addRoundedRect(QRectF(20, -b.height * 0.52, 140, 50), 18, 18)
+    lamp = lamp.intersected(body)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(THEME.c("warn", min(body_alpha, 230)))
+    p.drawPath(lamp)
+    tail = QPainterPath()
+    tail.addRoundedRect(QRectF(b.length - 120, -b.height * 0.6, 100, 60), 14, 14)
+    tail = tail.intersected(body)
+    p.setBrush(THEME.c("bad", min(body_alpha, 230)))
+    p.drawPath(tail)
     if design.aero.wing:
         a = math.radians(design.aero.wing_angle)
         wx = b.length * 0.93
@@ -141,9 +154,9 @@ def draw_car_side(p: QPainter, design, canvas=None, wheel_angle: float = 0.0, bo
         p.drawRect(QRectF(wx - 10, wy + 10, 20, b.height * 0.86 + 70 - b.height * 0.80))
         if canvas is not None:
             canvas.add_hit(wing, "wing", p)
-    # road
-    p.setPen(cpen(THEME.c("faint"), 1))
-    p.drawLine(QPointF(-400, 0), QPointF(b.length + 400, 0))
+    if road:
+        p.setPen(cpen(THEME.c("faint"), 1))
+        p.drawLine(QPointF(-400, 0), QPointF(b.length + 400, 0))
     return body
 
 

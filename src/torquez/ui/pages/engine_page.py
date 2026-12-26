@@ -32,6 +32,8 @@ class EnginePage(Page):
             P("int", "engine.cylinders", 1, 12, 1, "", part="balance"),
             P("float", "engine.bank_angle", 45, 180, 1, "°", 0, part="balance",
               when=V(lambda d: d.engine.layout == "v")),
+            P("enum", "engine.crank", options=["even", "shared_pin"], part="crank_type",
+              when=V(lambda d: d.engine.layout == "v")),
             P("group", label="pg.geometry"),
             P("float", "engine.bore", 50, 130, 0.5, "mm", 1, part="cylinder"),
             P("float", "engine.stroke", 40, 130, 0.5, "mm", 1, part="crankshaft"),
@@ -44,6 +46,9 @@ class EnginePage(Page):
             P("float", "engine.lambda_", 0.7, 2.0, 0.01, "", 2, part="chamber"),
             P("float", "engine.spark_advance", 0, 45, 0.5, "°", 1, part="spark_plug"),
             P("float", "engine.burn_duration", 20, 90, 1, "°", 0, part="chamber"),
+            P("enum", "engine.heat_model", options=["woschni", "simple"], part="woschni"),
+            P("float", "engine.wall_temp", 350, 650, 5, "K", 0, part="woschni",
+              when=V(lambda d: d.engine.heat_model == "woschni")),
             P("group", label="pg.valvetrain"),
             P("int", "engine.valves_per_cylinder", 2, 5, 1, "", part="intake_valve"),
             P("float", "engine.intake_valve_diameter", 20, 50, 0.5, "mm", 1, part="intake_valve"),
@@ -55,6 +60,9 @@ class EnginePage(Page):
             P("float", "engine.intake_lift", 4, 16, 0.1, "mm", 1, part="camshaft_in"),
             P("float", "engine.exhaust_lift", 4, 16, 0.1, "mm", 1, part="camshaft_ex"),
             P("float", "engine.intake_runner", 100, 700, 5, "mm", 0, part="intake_port"),
+            P("float", "engine.vvt_intake", 0, 70, 1, "°", 0, part="vvt"),
+            P("float", "engine.vvt_exhaust", 0, 70, 1, "°", 0, part="vvt"),
+            P("float", "engine.exhaust_primary", 0, 1200, 10, "mm", 0, part="header"),
             P("group", label="pg.induction"),
             P("enum", "induction.kind", options=["na", "turbo", "supercharger"], part="turbo"),
             P("float", "induction.boost", 0, 3, 0.05, "bar", 2, part="turbo",
@@ -65,6 +73,8 @@ class EnginePage(Page):
               when=V(lambda d: d.induction.kind == "turbo")),
             P("float", "induction.intercooler", 0, 1, 0.01, "%", 0, part="intercooler", scale=100,
               when=V(lambda d: d.induction.kind != "na")),
+            P("float", "induction.lag", 0.0, 3.0, 0.05, "s", 2, part="turbo_lag",
+              when=V(lambda d: d.induction.kind == "turbo")),
             P("float", "induction.ambient_temp", -30, 50, 1, "°C", 0),
             P("float", "induction.ambient_pressure", 0.6, 1.1, 0.005, "bar", 3),
             P("group", label="pg.moving"),
@@ -92,6 +102,7 @@ class EnginePage(Page):
         self.c_ve = Chart(self.ctx, "ve")
         self.c_bal = Chart(self.ctx, "balance")
         self.charts = [self.c_pv, self.c_pt, self.c_valves, self.c_curve, self.c_ct, self.c_ve, self.c_bal]
+        self.ctx.compareChanged.connect(self._fill_curves)
 
     # ------------------------------------------------------------- simulation
     def _recycle(self) -> None:
@@ -184,9 +195,8 @@ class EnginePage(Page):
                     Series(t("p.exhaust_lift"), th, cy.lift_ex, "exhaust", width=2, fill=True),
                     Series("x_b", th, [b * max(e.intake_lift, e.exhaust_lift) for b in cy.burned], "faint", dash=True,
                            width=1)]
-        ivc = 180 + e.intake_close
-        evo = 540 - e.exhaust_open
-        c.marks = [(ivc, "IVC"), (evo, "EVO"), (720 - e.intake_open, "IVO"), (e.exhaust_close, "EVC")]
+        ivo_t, ivc_t, evo_t, evc_t = E.timing(e, self.rpm)
+        c.marks = [(180 + ivc_t, "IVC"), (540 - evo_t, "EVO"), (720 - ivo_t, "IVO"), (evc_t % 720, "EVC")]
         # crank torque, all cylinders
         th2, per, total = E.crank_torque(self.ctx.design, cy)
         c = self.c_ct
@@ -229,6 +239,10 @@ class EnginePage(Page):
                     (s.peak_power_rpm, self.ctx.power(s.peak_power_kw)[0], "accent2", 1)]
         if any(p.boost > 0 for p in cv):
             c.series.append(Series("boost ×100", rpm, [p.boost * 100 for p in cv], "warn", dash=True, width=1.2))
+        ca = self.ctx.compare_analysis
+        if ca is not None:
+            c.series.append(Series(self.ctx.compare_name[:16] + " Nm", [p.rpm for p in ca.curve], [p.torque for p in ca.curve],
+                                   "faint", width=1.3, dash=True))
         c = self.c_ve
         c.clear()
         c.title = t("c.ve")
@@ -271,7 +285,8 @@ class EnginePage(Page):
                       ("kW/l", f"{s.specific_output:.1f}"), ("BSFC min", f"{s.best_bsfc:.0f} g/kWh")],
             "knock": [("p max", f"{cy.p_max / 1e5:.1f} bar"), ("limit", f"{E.knock_limit_bar(e):.0f} bar"),
                       ("index", f"{cy.knock_index:.2f}")],
-            "intake_valve": [("lift", f"{cy.lift_in[i]:.2f} mm"), ("IVO/IVC", f"{e.intake_open:.0f}° / {e.intake_close:.0f}°"),
+            "intake_valve": [("lift", f"{cy.lift_in[i]:.2f} mm"),
+                             ("IVO/IVC", "{:.0f}° / {:.0f}°".format(*E.timing(e, self.rpm)[:2])),
                              ("dur.", f"{E.intake_duration(e):.0f}°"), ("Mach Z", f"{cy.mach:.2f}")],
             "exhaust_valve": [("lift", f"{cy.lift_ex[i]:.2f} mm"), ("EVO/EVC", f"{e.exhaust_open:.0f}° / {e.exhaust_close:.0f}°"),
                               ("EGT", f"{cy.egt - 273.15:.0f} °C")],
@@ -281,10 +296,19 @@ class EnginePage(Page):
             "spark_plug": [(t("p.spark_advance"), f"{e.spark_advance:.1f}°"), ("p max @", f"{cy.theta_pmax - 360:.1f}° ATDC")],
             "balance": [],
             "flywheel": [("I", f"{e.flywheel_inertia:.3f} kg·m²")],
+            "vvt": [("adv. IN", f"{E.cam_phase(e, self.rpm)[0]:.1f}°"), ("ret. EX", f"{E.cam_phase(e, self.rpm)[1]:.1f}°"),
+                    ("IVO/IVC/EVO/EVC", "{:.0f} / {:.0f} / {:.0f} / {:.0f}°".format(*E.timing(e, self.rpm))),
+                    ("overlap", f"{E.overlap(e, self.rpm):.0f}°")],
+            "woschni": [("Q_fuel", f"{cy.heat:.0f} J"), ("Q_wall", f"{cy.heat_wall:.0f} J"),
+                        ("Q_wall / Q", f"{cy.heat_wall / max(cy.heat, 1e-9) * 100:.1f} %"), ("T_wall", f"{e.wall_temp:.0f} K")],
+            "header": [(t("p.exhaust_primary"), f"{e.exhaust_primary:.0f} mm"),
+                       ("rpm", f"{E.exhaust_tuned_rpm(e):.0f}" if e.exhaust_primary > 0 else "—")],
+            "turbo_lag": [("τ", f"{self.ctx.design.induction.lag:.2f} s"), ("boost", f"{cy.boost:.2f} bar")],
         }
-        if pid == "balance" or pid == "firing":
+        if pid in ("balance", "firing", "crank_type"):
             b = E.balance(self.ctx.design, self.rpm)
             return [("F1", f"{b.primary_force / 1000:.2f} kN"), ("F2", f"{b.secondary_force / 1000:.2f} kN"),
                     ("M1", f"{b.primary_moment:.0f} Nm"), ("M2", f"{b.secondary_moment:.0f} Nm"),
-                    (t("knowledge" if False else "p.layout"), "–".join(map(str, E.firing_order(e))))]
+                    ("#", "–".join(map(str, E.firing_sequence(e)))),
+                    ("Δθ", " / ".join(f"{x:.0f}" for x in E.firing_intervals(e)))]
         return common.get(pid, [])

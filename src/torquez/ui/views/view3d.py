@@ -124,6 +124,7 @@ class Scene3D(Canvas):
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
+        p.setLayoutDirection(Qt.LayoutDirection.LayoutDirectionAuto)  # text direction follows its own script
         p.setRenderHint(QPainter.RenderHint.Antialiasing, bool(self.ctx.settings["antialias"]))
         bg = THEME.c("canvas")
         p.fillRect(self.rect(), bg)
@@ -177,6 +178,8 @@ class Scene3D(Canvas):
         for depth, proj, col, m in polys:
             if m.edges:
                 p.setPen(cpen(mix(col, line, 0.5), 0.6))
+            elif col.alpha() < 255:
+                p.setPen(Qt.PenStyle.NoPen)
             else:
                 p.setPen(cpen(col, 0.6))
             p.setBrush(col)
@@ -264,7 +267,9 @@ class Scene3D(Canvas):
 class Engine3D(Scene3D):
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, page)
-        self.dist = 1.9
+        self.dist = 1.75
+        self.pitch = math.radians(26)
+        self.yaw = math.radians(-42)
 
     def floor_z(self) -> float:
         e = self.ctx.design.engine
@@ -340,6 +345,23 @@ class Engine3D(Scene3D):
             liner_bot = add((x, 0, 0), mul(ax, L - a))
             out.append(oriented(cylinder(liner_bot, liner_top, B / 2 + 3, 20, caps=False), THEME.c("accent2"),
                                 "cylinder", alpha=46, cull=False))
+        # block castings: one per bank, along that bank's cylinder axis (see-through)
+        banks = sorted({E.bank_direction(e, i) for i in range(n)})
+        deck_h = a + L + B * 0.34 + g.vc / g.area * 1000
+        for dirdeg in banks:
+            d = math.radians(dirdeg)
+            ax = (0.0, math.sin(d), math.cos(d))
+            perp = (0.0, math.cos(d), -math.sin(d))
+            lo = L - a - B * 0.2
+            mid_r = (lo + deck_h) / 2
+            centre = (0.0, ax[1] * mid_r, ax[2] * mid_r)
+            out.append(oriented(box(centre, (length + 30, deck_h - lo, B + 34), ((1, 0, 0), ax, perp)),
+                                THEME.c("cast"), "block", alpha=40, cull=False))
+            hc = deck_h + B * 0.45
+            out.append(oriented(box((0.0, ax[1] * hc, ax[2] * hc), (length + 30, B * 0.9, B + 40), ((1, 0, 0), ax, perp)),
+                                mix(THEME.c("cast"), THEME.c("metal"), 0.2), "head", alpha=55, cull=False))
+        if self.radius < 1:
+            self.radius = 1
         return out
 
     def paint_overlay(self, p: QPainter) -> None:
@@ -351,25 +373,31 @@ class Engine3D(Scene3D):
 
 
 # ============================================================================ car model
-def body_sections(design, n: int = 26) -> list[tuple[float, float, float, float]]:
+def _profile_z(prof: list[list[float]], u: float) -> float:
+    """Catmull-Rom through the profile points (x and z as fractions), sampled at x = u."""
+    pts = sorted(prof, key=lambda q: q[0])
+    for i in range(len(pts) - 1):
+        x1, z1 = pts[i]
+        x2, z2 = pts[i + 1]
+        if x1 <= u <= x2:
+            z0 = pts[i - 1][1] if i > 0 else z1
+            z3 = pts[i + 2][1] if i + 2 < len(pts) else z2
+            s = 0.0 if x2 == x1 else (u - x1) / (x2 - x1)
+            s2, s3 = s * s, s * s * s
+            z = 0.5 * ((2 * z1) + (-z0 + z2) * s + (2 * z0 - 5 * z1 + 4 * z2 - z3) * s2 + (-z0 + 3 * z1 - 3 * z2 + z3) * s3)
+            return max(min(z, max(z1, z2) + 0.03), min(z1, z2) - 0.03)
+    return pts[-1][1]
+
+
+def body_sections(design, n: int = 52) -> list[tuple[float, float, float, float]]:
     """(x, top z, belt z, half width) stations along the car, in mm, x from the front bumper."""
     b = design.body
-    prof = sorted(b.profile, key=lambda q: q[0])
     out = []
     for k in range(n + 1):
         u = k / n
-        for (x0, z0), (x1, z1) in zip(prof, prof[1:]):
-            if x0 <= u <= x1:
-                w = 0 if x1 == x0 else (u - x0) / (x1 - x0)
-                z = z0 + (z1 - z0) * w
-                break
-        else:
-            z = prof[-1][1]
-        top = b.ground_clearance + (b.height - b.ground_clearance) * max(z, 0.05) if z > 0.25 else \
-            b.ground_clearance + (b.height - b.ground_clearance) * 0.3
-        top = b.height * z
+        top = b.height * _profile_z(b.profile, u)
         belt = min(top, b.height * 0.62)
-        taper = 1.0 - 0.12 * (abs(u - 0.5) * 2) ** 3
+        taper = 1.0 - 0.10 * (abs(u - 0.5) * 2) ** 3
         out.append((u * b.length, top, belt, b.width / 2 * taper))
     return out
 
@@ -377,7 +405,8 @@ def body_sections(design, n: int = 26) -> list[tuple[float, float, float, float]
 class Car3D(Scene3D):
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, page)
-        self.dist = 2.6
+        self.dist = 2.2
+        self.pitch = math.radians(18)
 
     def floor_z(self) -> float:
         return 0.0
@@ -397,13 +426,15 @@ class Car3D(Scene3D):
         glass = Mesh()
         for (x, top, belt, hw) in secs:
             roof_w = hw * 0.74
-            ring_low = [(x, -hw * 0.94, clr), (x, -hw, belt * 0.55 + clr * 0.45), (x, -hw * 0.97, belt),
-                        (x, hw * 0.97, belt), (x, hw, belt * 0.55 + clr * 0.45), (x, hw * 0.94, clr)]
+            mid = belt * 0.55 + clr * 0.45
+            ring_low = [(x, -hw * 0.86, clr), (x, -hw * 0.97, clr + (mid - clr) * 0.35), (x, -hw, mid),
+                        (x, -hw * 0.97, belt), (x, hw * 0.97, belt), (x, hw, mid),
+                        (x, hw * 0.97, clr + (mid - clr) * 0.35), (x, hw * 0.86, clr)]
             lower.verts.extend(ring_low)
             gtop = max(top, belt)
             ring_g = [(x, -hw * 0.97, belt), (x, -roof_w, gtop), (x, roof_w, gtop), (x, hw * 0.97, belt)]
             glass.verts.extend(ring_g)
-        nl = 6
+        nl = 8
         ng = 4
         for k in range(len(secs) - 1):
             for j in range(nl):
@@ -420,6 +451,12 @@ class Car3D(Scene3D):
         lower.faces.append(tuple(last + j for j in reversed(range(nl))))
         paint = THEME.c("accent")
         out = [oriented(lower, paint, "profile", alpha, cull=not xray)]
+        # lights
+        for side in (-1, 1):
+            out.append(oriented(box((22, side * b.width * 0.33, b.height * 0.50), (14, b.width * 0.18, 70)),
+                                THEME.c("warn"), "profile", 255))
+            out.append(oriented(box((b.length - 16, side * b.width * 0.36, b.height * 0.58), (14, b.width * 0.16, 60)),
+                                THEME.c("bad"), "profile", 255))
         gcol = mix(THEME.c("accent2"), THEME.c("canvas"), 0.55)
         out.append(oriented(glass, gcol, "profile", min(alpha, 150), cull=False))
         # wheels
@@ -429,6 +466,18 @@ class Car3D(Scene3D):
         x_r = b.front_overhang + b.wheelbase
         for (x, size, track, pid) in ((x_f, tf, b.track_front, "contact"), (x_r, trr, b.track_rear, "contact")):
             rr = size.diameter / 2
+            if not xray:
+                for side in (-1, 1):
+                    arch = Mesh()
+                    yy = side * (b.width / 2 * 0.985 + 3)
+                    seg = 14
+                    arch.verts.append((x, yy, rr))
+                    for k in range(seg + 1):
+                        a = math.pi * k / seg
+                        arch.verts.append((x - (rr + 45) * math.cos(a), yy, rr + (rr + 45) * math.sin(a)))
+                    for k in range(seg):
+                        arch.faces.append((0, k + 1, k + 2))
+                    out.append(oriented(arch, mix(THEME.c("rubber"), THEME.c("canvas"), 0.4), "profile", 255, cull=False))
             for side in (-1, 1):
                 yc = side * (track / 2) + side * explode * 160
                 y0 = yc - size.width / 2

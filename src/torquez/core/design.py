@@ -31,7 +31,7 @@ class Engine:
     fuel: str = "petrol"            # petrol | e85 | diesel
     octane: float = 95.0            # RON (petrol/e85)
     lambda_: float = 0.88           # air/fuel relative to stoichiometric at full load
-    spark_advance: float = 26.0     # deg BTDC (injection advance for diesel)
+    spark_advance: float = 24.0     # deg BTDC (injection advance for diesel)
     burn_duration: float = 52.0     # deg crank for 0-100 % mass burned
     valves_per_cylinder: int = 4
     intake_valve_diameter: float = 33.0   # mm
@@ -48,6 +48,12 @@ class Engine:
     redline: float = 7000.0         # rpm
     idle: float = 800.0             # rpm
     flywheel_inertia: float = 0.12  # kg m^2 (crank + flywheel)
+    crank: str = "even"             # even (split pins / cross-plane) | shared_pin (odd-fire / flat-plane)
+    vvt_intake: float = 0.0         # deg of intake cam advance available at low rpm (0 = fixed cam)
+    vvt_exhaust: float = 0.0        # deg of exhaust cam retard available at low rpm
+    exhaust_primary: float = 0.0    # mm, tuned header primary length (0 = log manifold, no tuning)
+    heat_model: str = "woschni"     # woschni | simple
+    wall_temp: float = 450.0        # K, combustion chamber wall
 
 
 @dataclass
@@ -59,6 +65,7 @@ class Induction:
     intercooler: float = 0.7        # effectiveness 0..1
     ambient_temp: float = 25.0      # degC
     ambient_pressure: float = 1.013 # bar
+    lag: float = 0.8                # s, turbo spool-up time constant in transient (launch run)
 
 
 @dataclass
@@ -146,6 +153,7 @@ class Suspension:
     static_camber: float = -1.0     # deg
     caster: float = 6.0             # deg
     toe_front: float = 0.05         # deg per wheel (toe-in positive)
+    tie_rod_offset: float = 4.0     # mm the inner tie-rod pivot sits off the ideal (bump-steer-free) line
 
 
 @dataclass

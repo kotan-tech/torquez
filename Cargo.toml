@@ -1,6 +1,6 @@
 [package]
 name = "torquez"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 description = "torquez engine model in Rust: four-stroke cycle and full-load torque/power curves (the full desktop app is on PyPI: pip install torquez)"
 license = "MIT"

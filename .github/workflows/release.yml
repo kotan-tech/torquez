@@ -26,11 +26,11 @@ jobs:
     if: github.repository == 'bayramkotan/torquez'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ inputs.version }}" }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: "22" }
       - uses: dtolnay/rust-toolchain@stable
       - name: Qt runtime libraries
@@ -50,9 +50,9 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ inputs.version }}" }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install build twine
       - run: python -m build
@@ -61,16 +61,16 @@ jobs:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: twine upload --skip-existing dist/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: python-dist, path: dist/* }
 
   npm:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ inputs.version }}" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: "22", registry-url: "https://registry.npmjs.org" }
       - name: Publish to npm (Trusted Publishing, no token)
         working-directory: js
@@ -99,7 +99,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ inputs.version }}" }
       - uses: dtolnay/rust-toolchain@stable
       - name: Publish to crates.io
@@ -130,13 +130,16 @@ jobs:
         os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ inputs.version }}" }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install PySide6 pyinstaller
+      - name: AppImage tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 file desktop-file-utils
       - run: python packaging/build.py ${{ env.VERSION }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "portable-${{ matrix.os }}", path: "dist-portable/*" }
 
   release:
@@ -144,9 +147,9 @@ jobs:
     if: always() && needs.portable.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { path: artifacts, merge-multiple: true }
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.version }}
           name: "torquez ${{ inputs.version }}"
@@ -154,5 +157,6 @@ jobs:
             ${{ inputs.title }}
 
             pip install torquez · npm install -g torquez · cargo install torquez
-            Portable builds below need no installation: unzip and run.
+            Portable builds below need no installation: the Linux AppImage runs after chmod +x,
+            the Windows .exe and the macOS .app (zip) run as they are.
           files: artifacts/*

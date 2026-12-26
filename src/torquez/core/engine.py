@@ -26,6 +26,7 @@ from .design import CarDesign, Engine, Induction
 R_AIR = 287.0
 GAMMA = 1.32
 STEP = 0.5            # crank degrees per integration step
+WOSCHNI_SCALE = 1.5   # calibration of the heat-transfer coefficient
 
 FUELS = {
     #            AFR stoich, lower heating value J/kg, density kg/l
@@ -123,21 +124,42 @@ def _window_lift(theta: float, start: float, end: float, peak: float) -> float:
     return peak * v * v
 
 
-def intake_window(e: Engine) -> tuple[float, float]:
-    return (-e.intake_open, 180.0 + e.intake_close)
+def cam_phase(e: Engine, rpm: float | None) -> tuple[float, float]:
+    """Variable valve timing: (intake advance, exhaust retard) in crank degrees at this rpm.
+
+    The controller uses the full range at low speed (early intake closing keeps the charge in,
+    late exhaust closing gives internal EGR and longer expansion) and none near 80 % of redline."""
+    if rpm is None or (e.vvt_intake <= 0.0 and e.vvt_exhaust <= 0.0):
+        return 0.0, 0.0
+    span = max(0.8 * e.redline - e.idle, 1.0)
+    u = clamp((rpm - e.idle) / span, 0.0, 1.0)
+    k = 1.0 - smoothstep(u)
+    return e.vvt_intake * k, e.vvt_exhaust * k
 
 
-def exhaust_window(e: Engine) -> tuple[float, float]:
-    return (540.0 - e.exhaust_open, 720.0 + e.exhaust_close)
+def timing(e: Engine, rpm: float | None = None) -> tuple[float, float, float, float]:
+    """Effective (IVO, IVC, EVO, EVC) after cam phasing."""
+    adv, ret = cam_phase(e, rpm)
+    return e.intake_open + adv, e.intake_close - adv, e.exhaust_open - ret, e.exhaust_close + ret
 
 
-def intake_lift(e: Engine, theta: float) -> float:
-    s, en = intake_window(e)
+def intake_window(e: Engine, rpm: float | None = None) -> tuple[float, float]:
+    ivo, ivc, _, _ = timing(e, rpm)
+    return (-ivo, 180.0 + ivc)
+
+
+def exhaust_window(e: Engine, rpm: float | None = None) -> tuple[float, float]:
+    _, _, evo, evc = timing(e, rpm)
+    return (540.0 - evo, 720.0 + evc)
+
+
+def intake_lift(e: Engine, theta: float, rpm: float | None = None) -> float:
+    s, en = intake_window(e, rpm)
     return _window_lift(theta, s, en, e.intake_lift)
 
 
-def exhaust_lift(e: Engine, theta: float) -> float:
-    s, en = exhaust_window(e)
+def exhaust_lift(e: Engine, theta: float, rpm: float | None = None) -> float:
+    s, en = exhaust_window(e, rpm)
     return _window_lift(theta, s, en, e.exhaust_lift)
 
 
@@ -149,8 +171,9 @@ def exhaust_duration(e: Engine) -> float:
     return 180.0 + e.exhaust_open + e.exhaust_close
 
 
-def overlap(e: Engine) -> float:
-    return e.intake_open + e.exhaust_close
+def overlap(e: Engine, rpm: float | None = None) -> float:
+    ivo, _, _, evc = timing(e, rpm)
+    return ivo + evc
 
 
 # ---------------------------------------------------------------- breathing
@@ -201,14 +224,20 @@ def mach_index(e: Engine, rpm: float) -> float:
     return ratio * mean_piston_speed(e, rpm) / (0.35 * 345.0)
 
 
-def tuned_rpm(e: Engine) -> float:
-    return clamp(1800.0 + (intake_duration(e) - 200.0) * 35.0 + (450.0 - e.intake_runner) * 8.0,
-                 1500.0, 12000.0)
+def tuned_rpm(e: Engine, rpm: float | None = None) -> float:
+    _, ivc, _, _ = timing(e, rpm)
+    return clamp(1800.0 + (intake_duration(e) - 200.0) * 35.0 + (450.0 - e.intake_runner) * 8.0
+                 + (ivc - e.intake_close) * 40.0, 1500.0, 12000.0)
+
+
+def exhaust_tuned_rpm(e: Engine) -> float:
+    """Speed at which the reflected wave of a tuned header primary helps scavenging."""
+    return 4.4e6 / e.exhaust_primary if e.exhaust_primary > 0 else 0.0
 
 
 def volumetric_efficiency(e: Engine, rpm: float) -> float:
     dur = intake_duration(e)
-    peak = tuned_rpm(e)
+    peak = tuned_rpm(e, rpm)
     width = 2600.0 + (dur - 200.0) * 12.0
     u = (rpm - peak) / width
     ve = 0.66 + 0.30 * math.exp(-u * u)
@@ -216,9 +245,14 @@ def volumetric_efficiency(e: Engine, rpm: float) -> float:
     if z > 0.6:
         ve = ve / (1.0 + 1.6 * (z - 0.6) * (z - 0.6) + 0.4 * (z - 0.6))
     # long overlap loses charge at low speed
-    ov = overlap(e)
+    ov = overlap(e, rpm)
     if ov > 20.0:
         ve -= (ov - 20.0) * 0.004 * clamp(1.0 - rpm / peak, 0.0, 1.0)
+    if e.exhaust_primary > 0.0:
+        rx = exhaust_tuned_rpm(e)
+        a = (rpm - rx) / 1800.0
+        b = (rpm - rx * 0.62) / 900.0
+        ve += 0.045 * math.exp(-a * a) - 0.02 * math.exp(-b * b)
     return clamp(ve, 0.2, 1.15)
 
 
@@ -260,6 +294,7 @@ class CycleResult:
     air_mass: float = 0.0      # kg per cylinder per cycle
     fuel_mass: float = 0.0     # kg per cylinder per cycle
     heat: float = 0.0          # J released per cylinder per cycle
+    heat_wall: float = 0.0     # J lost to the walls during the closed part (Woschni)
     bsfc: float = 0.0          # g/kWh
     efficiency: float = 0.0    # brake thermal efficiency
     indicated_efficiency: float = 0.0
@@ -297,11 +332,16 @@ def run_cycle(design: CarDesign, rpm: float, throttle: float = 1.0, step: float 
         lam = e.lambda_ / max(throttle, 0.05)
     m_fuel = m_air / (afr_s * lam)
     eta_comb = 0.98 * min(1.0, lam)
-    wall = 0.12 + 0.08 * clamp(3000.0 / rpm, 0.0, 1.5)
-    q_total = m_fuel * lhv * eta_comb * (1.0 - wall)
+    woschni = e.heat_model == "woschni"
+    if woschni:
+        q_total = m_fuel * lhv * eta_comb
+    else:
+        wall = 0.12 + 0.08 * clamp(3000.0 / rpm, 0.0, 1.5)
+        q_total = m_fuel * lhv * eta_comb * (1.0 - wall)
 
-    ivc = 180.0 + e.intake_close
-    evo = 540.0 - e.exhaust_open
+    _, ivc_t, evo_t, _ = timing(e, rpm)
+    ivc = 180.0 + ivc_t
+    evo = 540.0 - evo_t
     if e.fuel == "diesel":
         start = 360.0 - e.spark_advance + 6.0     # ignition delay
         wa, wm = 6.0, 1.6
@@ -315,7 +355,11 @@ def run_cycle(design: CarDesign, rpm: float, throttle: float = 1.0, step: float 
     dp_in = 0.05e5 * (rpm / 6000.0) ** 2 * (0.4 + 0.6 * throttle)
 
     n = int(round(720.0 / step))
-    p_ivc = m_total * R_AIR * t_charge / volume(g, ivc)
+    v_ivc = volume(g, ivc)
+    p_ivc = m_total * R_AIR * t_charge / v_ivc
+    sp = mean_piston_speed(e, rpm)
+    dt = step / (6.0 * rpm)                       # seconds per step
+    q_wall = 0.0
     p = p_man - dp_in
     p_evo = 0.0
     work = 0.0
@@ -341,7 +385,19 @@ def run_cycle(design: CarDesign, rpm: float, throttle: float = 1.0, step: float 
                 q = q_total * wiebe(th, start, duration, wa, wm) / (1.0 - math.exp(-wa))
                 dq = q - q_prev
                 dv = v - v_prev
-                p = p + (GAMMA - 1.0) / v * dq - GAMMA * p / v * dv
+                dqw = 0.0
+                if woschni:
+                    # Woschni (1967): h = 3.26 B^-0.2 p^0.8 T^-0.55 w^0.8, p in kPa
+                    tg = p * v / (m_total * R_AIR)
+                    p_mot = p_ivc * (v_ivc / v) ** GAMMA
+                    w = 2.28 * sp
+                    if th >= start:
+                        w += 3.24e-3 * g.vd * t_charge / (p_ivc * v_ivc) * max(p - p_mot, 0.0)
+                    h = 3.26 * g.bore ** -0.2 * (p / 1000.0) ** 0.8 * tg ** -0.55 * w ** 0.8
+                    area = 2.2 * g.area + math.pi * g.bore * (v - g.vc) / g.area
+                    dqw = WOSCHNI_SCALE * h * area * (tg - e.wall_temp) * dt
+                    q_wall += dqw
+                p = p + (GAMMA - 1.0) / v * (dq - dqw) - GAMMA * p / v * dv
                 q_prev = q
             p_evo = p
             xb = wiebe(th, start, duration, wa, wm) / (1.0 - math.exp(-wa))
@@ -371,8 +427,8 @@ def run_cycle(design: CarDesign, rpm: float, throttle: float = 1.0, step: float 
         res.pressure.append(p)
         res.temperature.append(temp)
         res.burned.append(xb)
-        res.lift_in.append(intake_lift(e, th))
-        res.lift_ex.append(exhaust_lift(e, th))
+        res.lift_in.append(intake_lift(e, th, rpm))
+        res.lift_ex.append(exhaust_lift(e, th, rpm))
         p_prev = p
         v_prev = v
 
@@ -407,6 +463,7 @@ def run_cycle(design: CarDesign, rpm: float, throttle: float = 1.0, step: float 
     res.air_mass = m_air
     res.fuel_mass = m_fuel
     res.heat = q_total
+    res.heat_wall = q_wall
     res.bsfc = fuel_rate / power * 3.6e9 if power > 1.0 else 0.0
     res.efficiency = power / (fuel_rate * lhv) if fuel_rate > 0 else 0.0
     res.indicated_efficiency = work * g.cylinders * rpm / 120.0 / (fuel_rate * lhv) if fuel_rate > 0 else 0.0
@@ -519,13 +576,40 @@ def firing_order(e: Engine) -> list[int]:
 
 
 def cylinder_phases(e: Engine) -> list[float]:
-    """Crank angle (deg, 0..720) by which each cylinder (index 0 = cylinder 1) lags cylinder 1."""
+    """Crank angle (deg, 0..720) by which each cylinder (index 0 = cylinder 1) lags cylinder 1.
+
+    ``crank = "even"``: every cylinder fires at equal intervals (split crankpins on a V6,
+    cross-plane V8).  ``crank = "shared_pin"`` on a V engine: the two cylinders of a bank pair
+    share one crankpin, so the second fires one bank angle after the first — an odd-fire V6
+    (90/150°) or a flat-plane V8."""
+    n = int(e.cylinders)
+    if e.layout == "v" and e.crank == "shared_pin" and n >= 4 and n % 2 == 0:
+        half = n // 2
+        order = FIRING_ORDERS.get(("inline", half), list(range(1, half + 1)))
+        bank_a = [0.0] * half
+        for k, cyl in enumerate(order):
+            bank_a[cyl - 1] = k * 720.0 / half
+        phases = [0.0] * n
+        for j in range(half):
+            phases[2 * j] = bank_a[j]
+            phases[2 * j + 1] = (bank_a[j] + e.bank_angle) % 720.0
+        return phases
     order = firing_order(e)
-    n = len(order)
     phases = [0.0] * n
     for k, cyl in enumerate(order):
         phases[cyl - 1] = k * 720.0 / n
     return phases
+
+
+def firing_sequence(e: Engine) -> list[int]:
+    """Cylinders (1-based) in the order they fire, from the phases."""
+    ph = cylinder_phases(e)
+    return [i + 1 for i in sorted(range(len(ph)), key=lambda i: ph[i])]
+
+
+def firing_intervals(e: Engine) -> list[float]:
+    ph = sorted(cylinder_phases(e))
+    return [((ph[(i + 1) % len(ph)] - ph[i]) % 720.0) or 720.0 for i in range(len(ph))]
 
 
 def bank_direction(e: Engine, index: int) -> float:

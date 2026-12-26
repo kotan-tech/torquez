@@ -28,6 +28,7 @@ class RunFrame:
     shifting: bool
     load_front: float
     load_rear: float
+    boost: float = 0.0  # fraction of steady-state boost actually built up (turbo lag)
 
 
 @dataclass
@@ -73,6 +74,12 @@ def accelerate(design: CarDesign, curve: list[E.CurvePoint] | None = None, max_t
     shift_left = 0.0
     a_prev = 0.0
     clutch_cap = C.clutch_capacity(design)
+    lagged = design.induction.kind == "turbo" and design.induction.boost > 0 and design.induction.lag > 0
+    if lagged:
+        na = design.copy()
+        na.induction.kind = "na"
+        na_curve = E.torque_curve(na)
+    boost_frac = 0.25 if lagged else 1.0       # some boost is built while holding the launch rpm
     marks = {"60": None, "100": None, "200": None, "80": None, "120": None, "q": None, "km": None}
     i = 0
     while t < max_time:
@@ -87,12 +94,20 @@ def accelerate(design: CarDesign, curve: list[E.CurvePoint] | None = None, max_t
             rpm = max(rpm_road, t_cfg.launch_rpm) if slipping_clutch else rpm_road
         rpm = max(rpm, e.idle)
         torque = E.torque_at(curve, min(rpm, e.redline)) if rpm < e.redline + 50 else 0.0
+        if lagged and torque > 0:
+            t_na = E.torque_at(na_curve, min(rpm, e.redline))
+            torque = t_na + (torque - t_na) * boost_frac
         if t_cfg.kind == "automatic" and rpm_road < t_cfg.converter_stall:
             mult = 1.0 + (t_cfg.converter_ratio - 1.0) * clamp(1.0 - rpm_road / t_cfg.converter_stall, 0.0, 1.0)
             torque *= mult
         elif slipping_clutch:
             torque = min(torque, clutch_cap)
         shifting = shift_left > 0.0
+        if lagged:
+            if shifting and t_cfg.kind == "manual":
+                boost_frac *= math.exp(-dt / (design.induction.lag * 1.5))
+            else:
+                boost_frac += (1.0 - boost_frac) * min(1.0, dt / design.induction.lag)
         if shifting:
             torque = 0.0
             shift_left -= dt
@@ -131,7 +146,7 @@ def accelerate(design: CarDesign, curve: list[E.CurvePoint] | None = None, max_t
             marks["km"] = t
         if i % record_every == 0:
             res.frames.append(RunFrame(t, v, x, a, gear, rpm, torque, f, aero.drag, slip, shifting,
-                                       loads.front, loads.rear))
+                                       loads.front, loads.rear, boost_frac))
         i += 1
         # gear change
         if not shifting and gear < len(t_cfg.gears):
@@ -283,3 +298,186 @@ def full_report(design: CarDesign) -> Report:
         cruise_120=cruise(design, 120.0),
         drag_area=C.drag_coefficient(design) * C.frontal_area(design),
     )
+
+
+# =============================================================== braking run
+@dataclass
+class BrakeFrame:
+    t: float
+    v: float          # m/s
+    x: float          # m
+    a: float          # m/s^2 (negative)
+    abs_active: bool
+
+
+def braking_run(design: CarDesign, v0_kmh: float = 100.0, dt: float = 0.01) -> list[BrakeFrame]:
+    rep = C.brake_report(design)
+    m = C.total_mass(design)
+    v = v0_kmh / 3.6
+    x = 0.0
+    t = 0.0
+    out = [BrakeFrame(0.0, v, 0.0, 0.0, False)]
+    build = 0.15
+    while v > 0.0 and t < 20.0:
+        ramp = min(1.0, t / build)
+        aero = C.aero_forces(design, v)
+        grip_boost = (m * G - aero.lift_front - aero.lift_rear) / (m * G)
+        a = -(rep.decel * G * grip_boost * ramp + aero.drag / m + design.tyres.rolling_resistance * G)
+        v = max(0.0, v + a * dt)
+        x += v * dt
+        t += dt
+        pulse = design.brakes.abs and ramp >= 1.0 and int(t * 16) % 2 == 0
+        out.append(BrakeFrame(t, v, x, a, pulse))
+    return out
+
+
+# =============================================================== skidpad
+@dataclass
+class Skidpad:
+    radius: float     # m
+    speed: float      # m/s
+    lateral_g: float
+    lap_time: float   # s for one circle
+    roll: float       # deg
+    slip_front: float # deg
+    slip_rear: float  # deg
+
+
+def skidpad(design: CarDesign, radius: float = 40.0) -> Skidpad:
+    c = cornering(design)
+    g = c.skidpad_g
+    for _ in range(4):        # downforce grows with the speed it allows
+        v = math.sqrt(g * G * radius)
+        a = C.aero_forces(design, v)
+        m = C.total_mass(design)
+        g = c.skidpad_g * (m * G - a.lift_front - a.lift_rear) / (m * G)
+    v = math.sqrt(g * G * radius)
+    ub = C.understeer_balance(design)
+    base = 6.0 * g
+    return Skidpad(radius, v, g, 2.0 * math.pi * radius / v, C.roll_gradient(design) * g,
+                   base * (1.0 + ub * 4.0), base * (1.0 - ub * 4.0))
+
+
+# =============================================================== circuit lap
+def circuit(a: float = 620.0, b: float = 260.0, r: tuple[float, float, float, float] = (40.0, 90.0, 28.0, 120.0),
+            ds: float = 2.0) -> list[tuple[float, float, float]]:
+    """A closed four-corner circuit as (x, y, curvature) points every ``ds`` metres."""
+    r1, r2, r3, r4 = r
+    c = a + r1 - r2 - r3 + r4
+    d = b + r1 + r2 - r3 - r4
+    segs = [("s", a), ("c", r1), ("s", b), ("c", r2), ("s", c), ("c", r3), ("s", d), ("c", r4)]
+    pts = []
+    x = y = 0.0
+    h = 0.0
+    for kind, val in segs:
+        if kind == "s":
+            n = max(1, int(round(val / ds)))
+            for _ in range(n):
+                pts.append((x, y, 0.0))
+                x += math.cos(h) * val / n
+                y += math.sin(h) * val / n
+        else:
+            arc = val * math.pi / 2.0
+            n = max(2, int(round(arc / ds)))
+            for _ in range(n):
+                pts.append((x, y, 1.0 / val))
+                h += (math.pi / 2.0) / n
+                x += math.cos(h) * arc / n
+                y += math.sin(h) * arc / n
+    return pts
+
+
+@dataclass
+class Lap:
+    x: list[float] = field(default_factory=list)
+    y: list[float] = field(default_factory=list)
+    s: list[float] = field(default_factory=list)      # distance m
+    v: list[float] = field(default_factory=list)      # m/s
+    t: list[float] = field(default_factory=list)      # elapsed s
+    gear: list[int] = field(default_factory=list)
+    lap_time: float = 0.0
+    v_max: float = 0.0
+    v_min: float = 0.0
+    length: float = 0.0
+
+
+def _drive_force(design: CarDesign, curve: list[E.CurvePoint], v: float) -> tuple[float, int]:
+    best = (0.0, 1)
+    rw = C.wheel_radius(design)
+    for i, gr in enumerate(design.transmission.gears):
+        ratio = gr * design.transmission.final_drive
+        rpm = v / rw * 60.0 / (2.0 * math.pi) * ratio
+        if rpm > design.engine.redline:
+            continue
+        rpm = max(rpm, design.transmission.launch_rpm if i == 0 else design.engine.idle)
+        f = E.torque_at(curve, rpm) * ratio * C.driveline_efficiency(design, gr) / rw
+        if f > best[0]:
+            best = (f, i + 1)
+    return best
+
+
+def lap(design: CarDesign, curve: list[E.CurvePoint] | None = None, ds: float = 2.0) -> Lap:
+    curve = curve or E.torque_curve(design)
+    pts = circuit(ds=ds)
+    n = len(pts)
+    m = C.total_mass(design)
+    corner = cornering(design)
+    brake = C.brake_report(design)
+    drive_axle = {"fwd": design.body.front_weight, "rwd": 1.0 - design.body.front_weight}.get(design.driveline.drive, 1.0)
+    mu = C.tyre_mu(design, m * G / 4.0)
+
+    def a_lat(v: float) -> float:
+        a = C.aero_forces(design, v)
+        return corner.skidpad_g * G * (m * G - a.lift_front - a.lift_rear) / (m * G)
+
+    vlim = []
+    for (_, _, k) in pts:
+        if k <= 0:
+            vlim.append(120.0)
+            continue
+        v = math.sqrt(a_lat(0.0) / k)
+        for _ in range(4):
+            v = math.sqrt(a_lat(v) / k)
+        vlim.append(v)
+    v = [min(vlim[0], 20.0)] * n
+    # forward (acceleration) passes, twice around so the start speed is a flying one
+    vv = v[0]
+    for rnd in range(2):
+        for i in range(n):
+            k = pts[i][2]
+            vv = min(vv, vlim[i])
+            v[i] = vv if rnd == 1 else vv
+            f, _ = _drive_force(design, curve, vv)
+            aero = C.aero_forces(design, vv)
+            use = 0.0 if k <= 0 else min(1.0, vv * vv * k / max(a_lat(vv), 1e-6))
+            cap = mu * G * drive_axle * (m * G - aero.lift_front - aero.lift_rear) / (m * G) * math.sqrt(max(0.0, 1.0 - use * use))
+            ax = min(f / m, cap) - aero.drag / m - design.tyres.rolling_resistance * G
+            vv = math.sqrt(max(vv * vv + 2.0 * ax * ds, 1.0))
+    # backward (braking) pass
+    vb = v[0]
+    for rnd in range(2):
+        for i in range(n - 1, -1, -1):
+            k = pts[i][2]
+            vb = min(vb, v[i])
+            v[i] = vb
+            aero = C.aero_forces(design, vb)
+            use = 0.0 if k <= 0 else min(1.0, vb * vb * k / max(a_lat(vb), 1e-6))
+            dec = brake.decel * G * (m * G - aero.lift_front - aero.lift_rear) / (m * G) * math.sqrt(max(0.0, 1.0 - use * use))
+            dec += aero.drag / m
+            vb = math.sqrt(vb * vb + 2.0 * dec * ds)
+    out = Lap()
+    tt = 0.0
+    for i, (x, y, _) in enumerate(pts):
+        out.x.append(x)
+        out.y.append(y)
+        out.s.append(i * ds)
+        out.v.append(v[i])
+        out.t.append(tt)
+        out.gear.append(_drive_force(design, curve, v[i])[1])
+        nxt = v[(i + 1) % n]
+        tt += ds / max((v[i] + nxt) / 2.0, 0.5)
+    out.lap_time = tt
+    out.v_max = max(v)
+    out.v_min = min(v)
+    out.length = n * ds
+    return out

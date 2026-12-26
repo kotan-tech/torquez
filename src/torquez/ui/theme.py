@@ -121,7 +121,9 @@ class Theme:
             f.setWeight(QFont.Weight.DemiBold)
         if caps:
             f.setCapitalization(QFont.Capitalization.AllUppercase)
-            f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
+            from .i18n import lang
+            if lang() not in ("ar", "fa", "zh"):  # letter spacing breaks Arabic joining and CJK rhythm
+                f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
         if mono:
             f.setStyleHint(QFont.StyleHint.Monospace)
         return f

@@ -13,6 +13,47 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+DESKTOP = """[Desktop Entry]
+Type=Application
+Name=torquez
+GenericName=Car simulator
+Comment=See, understand and design every part of a car
+Exec=torquez
+Icon=torquez
+Categories=Education;Science;Engineering;
+Terminal=false
+"""
+
+APPRUN = """#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/torquez/torquez" "$@"
+"""
+
+
+def appimage(folder: Path, target: Path, version: str) -> None:
+    """Wrap the PyInstaller folder into an AppImage with appimagetool."""
+    appdir = ROOT / "build-pi" / "torquez.AppDir"
+    shutil.rmtree(appdir, ignore_errors=True)
+    (appdir / "usr" / "bin").mkdir(parents=True)
+    shutil.copytree(folder, appdir / "usr" / "bin" / "torquez")
+    (appdir / "torquez.desktop").write_text(DESKTOP, encoding="utf-8")
+    shutil.copy(ROOT / "packaging" / "torquez.png", appdir / "torquez.png")
+    icons = appdir / "usr" / "share" / "icons" / "hicolor" / "512x512" / "apps"
+    icons.mkdir(parents=True)
+    shutil.copy(ROOT / "packaging" / "torquez.png", icons / "torquez.png")
+    run = appdir / "AppRun"
+    run.write_text(APPRUN, encoding="utf-8")
+    run.chmod(0o755)
+    tool = ROOT / "build-pi" / "appimagetool"
+    if not tool.exists():
+        url = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+        subprocess.run(["curl", "-fsSL", "-o", str(tool), url], check=True)
+        tool.chmod(0o755)
+    env = dict(__import__("os").environ, APPIMAGE_EXTRACT_AND_RUN="1", ARCH="x86_64", VERSION=version)
+    subprocess.run([str(tool), "--no-appstream", str(appdir), str(target)], check=True, env=env)
+    target.chmod(0o755)
+
+
 def main() -> int:
     version = (sys.argv[1] if len(sys.argv) > 1 else "dev").lstrip("v")
     system = {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
@@ -23,6 +64,7 @@ def main() -> int:
     name = "torquez"
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", name,
            "--paths", str(ROOT / "src"), "--collect-submodules", "torquez",
+           "--add-data", f"{ROOT / 'src' / 'torquez' / 'ui' / 'assets'}{__import__('os').pathsep}torquez/ui/assets",
            "--exclude-module", "PySide6.QtWebEngineCore", "--exclude-module", "PySide6.Qt3DCore",
            "--exclude-module", "PySide6.QtMultimedia", "--exclude-module", "PySide6.QtQuick",
            "--distpath", str(ROOT / "build-pi" / "dist"), "--workpath", str(ROOT / "build-pi" / "work"),
@@ -31,8 +73,7 @@ def main() -> int:
         cmd += ["--windowed"]
     elif system == "windows":
         cmd += ["--windowed", "--onefile"]
-    else:
-        cmd += ["--onefile"]
+    # Linux: a one-folder build that becomes the AppImage's usr/bin
     cmd.append(str(ROOT / "packaging" / "torquez_app.py"))
     subprocess.run(cmd, check=True)
     dist = ROOT / "build-pi" / "dist"
@@ -42,11 +83,7 @@ def main() -> int:
     elif system == "macos":
         shutil.make_archive(str(out / stem), "zip", dist, f"{name}.app")
     else:
-        target = out / stem
-        shutil.copy(dist / name, target)
-        target.chmod(0o755)
-        shutil.make_archive(str(out / stem), "gztar", out, stem)
-        target.unlink()
+        appimage(dist / name, out / f"{stem}.AppImage", version)
     for f in out.iterdir():
         print(f)
     return 0

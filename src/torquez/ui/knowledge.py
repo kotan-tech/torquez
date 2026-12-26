@@ -4,7 +4,7 @@ Each entry: part id -> {"tr": (title, detailed, plain), "en": (title, detailed, 
 """
 from __future__ import annotations
 
-from .i18n import lang
+from .i18n import knowledge_entry, lang
 
 K: dict[str, dict[str, tuple[str, str, str]]] = {}
 
@@ -990,8 +990,171 @@ _k("radiator",
     "Gives coolant heat to the air. Air through the front grille cools it but adds drag.",
     "The honeycomb that cools the engine's coolant."))
 
+_k("vvt",
+   ("Değişken supap zamanlaması (VVT)",
+    "Eksantrik milinin krank miline göre açısını motor çalışırken değiştiren düzen. Düşük devirde emme "
+    "kamı ileri alınır: emme supabı erken kapanır, piston karışımı geri itemez ve tork artar. Yüksek "
+    "devirde geri alınır: geç kapanan supap gazın ataletinden yararlanır. Egzoz kamını geciktirmek "
+    "bindirmeyi büyütür (iç EGR) ve genişlemeyi uzatır. torquez tam aralığı rölantide, hiçbirini "
+    "kırmızı çizginin %80'inde kullanır.",
+    "Supapların açılma anını devire göre kaydıran sistem; hem altta hem üstte güç sağlar."),
+   ("Variable valve timing (VVT)",
+    "Changes the camshaft's angle relative to the crank while the engine runs. At low rpm the intake cam is "
+    "advanced: the intake valve closes early, the piston cannot push charge back and torque rises. At high rpm "
+    "it is retarded so the late-closing valve uses the gas column's momentum. Retarding the exhaust cam widens "
+    "overlap (internal EGR) and lengthens expansion. torquez uses the full range at idle and none at 80 % of "
+    "redline.",
+    "Shifts when the valves open with rpm, for power both low and high."))
+_k("woschni",
+   ("Duvar ısı geçişi (Woschni)",
+    "Yanma gazının ısısının bir kısmı silindir duvarına, kafaya ve piston tepesine geçer ve işe dönüşmez. "
+    "Woschni bağıntısı ısı taşınım katsayısını basınç, sıcaklık ve gaz hızından hesaplar: "
+    "h = 3,26 · B^-0,2 · p^0,8 · T^-0,55 · w^0,8. Gaz hızı w ortalama piston hızına ve yanmanın "
+    "eklediği basınca bağlıdır. Kayıp düşük devirde büyüktür, çünkü gazın duvara değme süresi uzundur.",
+    "Yanan gazın ısısının bir kısmı duvarlara kaçar; özellikle düşük devirde."),
+   ("Wall heat transfer (Woschni)",
+    "Some of the burning gas's heat flows into the liner, head and piston crown and never becomes work. Woschni's "
+    "correlation gives the heat-transfer coefficient from pressure, temperature and gas velocity: "
+    "h = 3.26 · B^-0.2 · p^0.8 · T^-0.55 · w^0.8. The velocity w follows mean piston speed plus the pressure "
+    "rise of combustion. The loss is largest at low rpm, where the gas touches the walls for longer.",
+    "Part of the burning gas's heat escapes into the walls, especially at low rpm."))
+_k("header",
+   ("Ayarlı egzoz manifoldu",
+    "Egzoz supabı açılınca boruya bir basınç dalgası çıkar; boru ucunda yansıyan negatif dalga doğru "
+    "devirde supaba geri vardığında silindiri emerek boşaltır ve taze karışımın girişine yardım eder. "
+    "Boru boyu bu devri belirler: uzun boru düşük, kısa boru yüksek devre ayarlıdır. Ayarın biraz "
+    "altında küçük bir tork çukuru oluşur.",
+    "Doğru uzunlukta egzoz boruları silindiri daha iyi boşaltır."),
+   ("Tuned exhaust header",
+    "When the exhaust valve opens a pressure wave runs down the pipe; the negative wave reflected from its end "
+    "returns at the right rpm, sucks the cylinder empty and helps the fresh charge in. Pipe length sets that rpm: "
+    "long pipes tune low, short pipes high. A small dip appears a little below the tuned speed.",
+    "Exhaust pipes of the right length empty the cylinder better."))
+_k("crank_type",
+   ("Krank yapısı ve ateşleme aralığı",
+    "V motorda iki sıranın silindirleri ayrı muylulara bağlıysa her silindir eşit aralıkla ateşlenir "
+    "(çapraz düzlemli V8, ayrık muylulu V6). Bir çift aynı muyluyu paylaşırsa ikincisi bir V açısı sonra "
+    "ateşlenir: 90° V6'da 90°/150° aralıklı 'tek-ateşli' düzen, V8'de düz düzlemli krank çıkar. Düz düzlemli "
+    "V8 daha hafif krank ve daha hızlı devirlenme sağlar ama ikinci derece titreşim bırakır.",
+    "Silindirlerin krank miline bağlanış şekli; sesi, titreşimi ve ateşleme ritmini belirler."),
+   ("Crank type and firing interval",
+    "If the two banks of a V engine have their own crankpins every cylinder fires at equal intervals (cross-plane "
+    "V8, split-pin V6). If a pair shares one pin, the second fires one bank angle later: a 90° V6 becomes 'odd-fire' "
+    "at 90°/150°, and a V8 becomes flat-plane. A flat-plane V8 has a lighter crank and revs faster but leaves a "
+    "second-order shake.",
+    "How the cylinders hang on the crank: it sets the sound, the vibration and the firing rhythm."))
+_k("turbo_lag",
+   ("Turbo gecikmesi",
+    "Gaza basıldığında egzoz akışının türbini hızlandırması zaman alır; basınç kademeli olarak oluşur. "
+    "torquez bunu zaman sabitiyle modeller: tam basınca yaklaşma her τ saniyede kalan farkın %63'ü kadardır. "
+    "Manuel viteste gaz kesilince basınç düşer, çift kavramada neredeyse korunur.",
+    "Turbonun gaza basınca hemen değil biraz sonra devreye girmesi."),
+   ("Turbo lag",
+    "When you open the throttle the exhaust needs time to spin the turbine up; boost builds gradually. torquez "
+    "models it with a time constant: every τ seconds boost closes 63 % of the remaining gap. Lifting for a manual "
+    "shift lets boost fall; a dual-clutch shift keeps nearly all of it.",
+    "The turbo coming in a moment after you press the throttle, not at once."))
+
+_k("sun_gear",
+   ("Güneş dişli",
+    "Planet dişli setinin ortasındaki dişli. Otomatik şanzımanda genellikle türbin milinden tahrik edilir "
+    "ya da bir fren bandıyla durdurulur.",
+    "Planet setinin ortadaki küçük dişlisi."),
+   ("Sun gear",
+    "The gear at the centre of a planetary set. In an automatic it is usually driven from the turbine shaft "
+    "or held still by a brake band.",
+    "The small gear in the middle of a planetary set."))
+_k("planets",
+   ("Planet dişliler",
+    "Güneş dişli ile çember dişli arasında dönen ve taşıyıcıya bağlı dişliler. Hem kendi eksenleri etrafında "
+    "hem de taşıyıcıyla birlikte güneşin çevresinde dönerler. Hızlar Willis denklemine uyar: "
+    "S·ω_güneş + R·ω_çember = (S+R)·ω_taşıyıcı.",
+    "Güneşin etrafında dönen küçük dişliler."),
+   ("Planet gears",
+    "Gears between sun and ring, mounted on the carrier. They spin on their own pins and also orbit the sun with "
+    "the carrier. The speeds obey Willis' equation: S·ω_sun + R·ω_ring = (S+R)·ω_carrier.",
+    "The small gears that orbit the sun."))
+_k("carrier",
+   ("Planet taşıyıcı",
+    "Planet dişlilerin millerini taşıyan parça. Güneş girişken çember tutulursa taşıyıcı yavaş döner (kısa "
+    "oran, 1 + R/S); taşıyıcı girişken güneş tutulursa çember hızlı döner (overdrive); taşıyıcı tutulursa "
+    "çember ters döner (geri vites).",
+    "Planetleri taşıyan, çıkış ya da giriş olabilen parça."),
+   ("Planet carrier",
+    "Holds the planet pins. Drive the sun with the ring held and the carrier turns slowly (reduction, 1 + R/S); "
+    "drive the carrier with the sun held and the ring overspeeds (overdrive); hold the carrier and the ring turns "
+    "backwards (reverse).",
+    "The part holding the planets; it can be the input or the output."))
+_k("ring_gear_auto",
+   ("İç dişli çember",
+    "Planet setinin dıştaki iç dişli halkası. Kavrama ve fren paketleri hangi üyenin tahrik edildiğini, "
+    "hangisinin tutulduğunu seçer; böylece tek set birkaç farklı oran verir.",
+    "Planet setinin dıştaki dişli halkası."),
+   ("Ring gear",
+    "The internally toothed outer ring of a planetary set. Clutch and brake packs choose which member is driven and "
+    "which is held, so one set gives several ratios.",
+    "The outer toothed ring of a planetary set."))
+
+_k("bump_steer",
+   ("Tümsek direksiyonu (bump steer)",
+    "Tekerlek yukarı aşağı hareket ederken kendi kendine dönmesi. Rot kolunun iç mafsalı salıncakların "
+    "pivot çizgisinde değilse rot ile salıncak farklı yaylar çizer ve tekerleğin toe açısı değişir. "
+    "Tümseklerde aracı yoldan çeker; yarış araçlarında rot yüksekliği bu yüzden milimetrik ayarlanır.",
+    "Tümsekte direksiyon çevirmeden tekerleğin kendiliğinden dönmesi."),
+   ("Bump steer",
+    "The wheel steering by itself as it moves up and down. If the inner tie-rod pivot is not on the line of the "
+    "arm pivots, tie rod and arm sweep different arcs and the toe angle changes. It tugs the car off line over bumps; "
+    "racing cars set tie-rod height to the millimetre for this reason.",
+    "The wheel steering by itself over a bump, without you turning the wheel."))
+_k("torsion_beam",
+   ("Burulmalı kiriş arka aks",
+    "İki arka tekerleği taşıyan çekme kolları bir U kesitli kirişle birbirine kaynaklıdır. Virajda bir "
+    "tekerlek basılıp diğeri kalkınca kiriş burulur ve viraj demiri gibi çalışır. Basit, ucuz ve az yer "
+    "kaplar; ama iki tekerlek birbirinden tam bağımsız değildir.",
+    "İki arka tekerleği bükülebilen bir kirişle bağlayan basit arka aks."),
+   ("Torsion-beam rear axle",
+    "The trailing arms carrying the rear wheels are welded to a U-section beam. In a corner one wheel rises and the "
+    "other drops, the beam twists and acts as an anti-roll bar. Simple, cheap and compact, but the wheels are not "
+    "fully independent.",
+    "A simple rear axle joining both wheels with a beam that can twist."))
+_k("multilink",
+   ("Çok bağlantılı süspansiyon",
+    "Tekerleği dört-beş ayrı çubukla tutan bağımsız süspansiyon. Her çubuk bir yönü kontrol ettiği için "
+    "kamber, toe ve yük altında tekerleğin hareketi ayrı ayrı ayarlanabilir; konfor ile yol tutuşu "
+    "arasında iyi bir denge kurar.",
+    "Tekerleği birçok küçük kolla tutan, ayarı esnek süspansiyon."),
+   ("Multi-link suspension",
+    "An independent suspension holding the wheel with four or five separate links. Each link controls one direction, "
+    "so camber, toe and the wheel's movement under load can be tuned separately, balancing comfort and grip.",
+    "A suspension holding the wheel with several small links, very tunable."))
+
+_k("skidpad",
+   ("Viraj çemberi (skidpad)",
+    "Araç sabit yarıçaplı bir çemberde, lastiklerin tutabildiği en yüksek hızla döner. Yanal ivme "
+    "a = v² / R ile bulunur. Sonuç, ağırlık dağılımına, lastiklere, viraj demirlerine ve yük duyarlılığına "
+    "bağlıdır; bastırma kuvveti hız arttıkça tutunmayı büyütür.",
+    "Arabanın sabit bir çember etrafında ne kadar hızlı dönebildiği."),
+   ("Skidpad",
+    "The car circles a fixed radius as fast as the tyres allow. Lateral acceleration is a = v² / R. The result "
+    "depends on weight distribution, tyres, anti-roll bars and load sensitivity; downforce adds grip as speed rises.",
+    "How fast the car can go round a fixed circle."))
+_k("lap",
+   ("Pist turu",
+    "Dört virajlı kapalı bir pist. Her noktada önce viraj hızı sınırı (tutunma ve bastırma) bulunur; "
+    "ileri geçişte motor ve tutunma sınırıyla hızlanma, geri geçişte frenle yavaşlama uygulanır. "
+    "Viraj içinde boyuna ve yanal tutunma paylaşılır (sürtünme elipsi). İki hız eğrisinin kesişimi tur hızıdır.",
+    "Arabanın kapalı bir pistte bir turu ne kadar sürede bitirdiği."),
+   ("Circuit lap",
+    "A closed four-corner circuit. At every point the cornering speed limit (grip and downforce) is found first; "
+    "a forward pass accelerates within engine and grip limits, a backward pass brakes. Inside corners longitudinal "
+    "and lateral grip are shared (friction ellipse). Where the two speed traces meet is the lap.",
+    "How long the car takes to go once round a closed circuit."))
+
 
 def entry(pid: str) -> tuple[str, str, str]:
+    loc = knowledge_entry(pid)
+    if loc:
+        return loc
     e = K.get(pid)
     if not e:
         return (pid, "", "")

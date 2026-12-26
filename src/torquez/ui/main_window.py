@@ -31,10 +31,12 @@ class StatsStrip(QWidget):
         super().__init__()
         self.ctx = ctx
         self.setFixedHeight(64)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.stale = False
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
+        p.setLayoutDirection(Qt.LayoutDirection.LayoutDirectionAuto)  # text direction follows its own script
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), THEME.c("bg"))
         p.setPen(THEME.c("line"))
@@ -256,6 +258,15 @@ class MainWindow(QMainWindow):
         for pth in self.ctx.settings["recent"]:
             rec.addAction(pth, lambda pth=pth: self.open_file(pth))
         rec.setEnabled(bool(self.ctx.settings["recent"]))
+        cmpm = f.addMenu(t("a.compare"))
+        for k in PRESETS:
+            cmpm.addAction(t("preset." + k), lambda k=k: self.ctx.set_compare(PRESETS[k](), t("preset." + k).split(",")[0]))
+        cmpm.addSeparator()
+        cmpm.addAction(t("a.compare_file"), self.compare_dialog)
+        cmpm.addAction(t("a.compare_current"), lambda: self.ctx.set_compare(self.ctx.design.copy(),
+                                                                            self.ctx.design.name + " *"))
+        cmpm.addSeparator()
+        cmpm.addAction(t("a.compare_off"), lambda: self.ctx.set_compare(None))
         f.addSeparator()
         f.addAction(t("a.save"), self.save, QKeySequence.StandardKey.Save)
         f.addAction(t("a.save_as"), self.save_as, QKeySequence("Ctrl+Shift+S"))
@@ -389,6 +400,18 @@ class MainWindow(QMainWindow):
         self.ctx.settings.add_recent(path)
         self._menus()
         self.statusBar().showMessage(t("g.loaded", path), 3000)
+
+    def compare_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, t("a.compare_file"), str(Path.home()), t("g.design_files"))
+        if not path:
+            return
+        try:
+            d = CarDesign.load(path)
+        except (OSError, ValueError, KeyError) as ex:
+            QMessageBox.warning(self, "torquez", str(ex))
+            return
+        self.ctx.set_compare(d, d.name)
+        self.rail.setCurrentRow(MODULES.index("performance"))
 
     def save(self) -> bool:
         if not self.ctx.path:

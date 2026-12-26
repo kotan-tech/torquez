@@ -104,6 +104,7 @@ class Canvas(QWidget):
 
     def __init__(self, ctx, scene: QRectF, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # figures and drawings stay left-to-right
         self.ctx = ctx
         self.scene = scene
         self.zoom = 1.0
@@ -152,6 +153,7 @@ class Canvas(QWidget):
     # ---------------------------------------------------------- painting
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
+        p.setLayoutDirection(Qt.LayoutDirection.LayoutDirectionAuto)  # text direction follows its own script
         p.setRenderHint(QPainter.RenderHint.Antialiasing, bool(self.ctx.settings["antialias"]))
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.fillRect(self.rect(), THEME.c("canvas"))
@@ -351,6 +353,7 @@ class Chart(QWidget):
 
     def __init__(self, ctx, part: str | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # figures and drawings stay left-to-right
         self.ctx = ctx
         self.part = part
         self.series: list[Series] = []
@@ -402,6 +405,7 @@ class Chart(QWidget):
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
+        p.setLayoutDirection(Qt.LayoutDirection.LayoutDirectionAuto)  # text direction follows its own script
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), THEME.c("panel"))
         pr = self.plot_rect()
@@ -621,6 +625,7 @@ class Dial(QWidget):
     def __init__(self, title: str, vmax: float, unit: str, red: float | None = None,
                  major: float | None = None, scale: float = 1.0, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # figures and drawings stay left-to-right
         self.title = title
         self.vmax = vmax
         self.unit = unit
@@ -636,6 +641,7 @@ class Dial(QWidget):
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
+        p.setLayoutDirection(Qt.LayoutDirection.LayoutDirectionAuto)  # text direction follows its own script
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         side = min(self.width(), self.height()) - 8
         c = QPointF(self.width() / 2, self.height() / 2 + 6)
@@ -908,6 +914,7 @@ class ParamPanel(QScrollArea):
             return le, None
         if it.kind == "int":
             sb = QSpinBox()
+            sb.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             sb.setRange(int(it.lo), int(it.hi))
             sb.setSingleStep(int(it.step) or 1)
             if it.unit:
@@ -918,6 +925,7 @@ class ParamPanel(QScrollArea):
             sb.valueChanged.connect(lambda v, it=it: self._sync or self.put(it.path, int(v)))
             return sb, None
         ds = QDoubleSpinBox()
+        ds.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         ds.setDecimals(it.dec)
         ds.setRange(it.lo * it.scale, it.hi * it.scale)
         ds.setSingleStep(it.step * it.scale)
@@ -964,6 +972,7 @@ class ParamPanel(QScrollArea):
             lab = QLabel(f"{i + 1}. {t('g.gear')}")
             lab.setObjectName("dim")
             sb = QDoubleSpinBox()
+            sb.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             sb.setDecimals(3)
             sb.setRange(0.3, 7.0)
             sb.setSingleStep(0.01)

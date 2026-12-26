@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 
 const R_AIR: f64 = 287.0;
 const GAMMA: f64 = 1.32;
+const WOSCHNI_SCALE: f64 = 1.5;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -32,6 +33,11 @@ pub struct Engine {
     pub intake_runner: f64,
     pub redline: f64,
     pub idle: f64,
+    pub vvt_intake: f64,
+    pub vvt_exhaust: f64,
+    pub exhaust_primary: f64,
+    pub heat_model: String,
+    pub wall_temp: f64,
 }
 
 impl Default for Engine {
@@ -39,9 +45,10 @@ impl Default for Engine {
         Engine {
             layout: "inline".into(), cylinders: 4, bore: 86.0, stroke: 86.0, rod_length: 145.0,
             compression_ratio: 10.5, fuel: "petrol".into(), octane: 95.0, lambda_: 0.88,
-            spark_advance: 26.0, burn_duration: 52.0, valves_per_cylinder: 4, intake_valve_diameter: 33.0,
+            spark_advance: 24.0, burn_duration: 52.0, valves_per_cylinder: 4, intake_valve_diameter: 33.0,
             intake_open: 10.0, intake_close: 50.0, exhaust_open: 50.0, exhaust_close: 10.0,
             intake_lift: 10.5, exhaust_lift: 9.8, intake_runner: 330.0, redline: 7000.0, idle: 800.0,
+            vvt_intake: 0.0, vvt_exhaust: 0.0, exhaust_primary: 0.0, heat_model: "woschni".into(), wall_temp: 450.0,
         }
     }
 }
@@ -112,8 +119,26 @@ fn window_lift(theta: f64, start: f64, end: f64, peak: f64) -> f64 {
     peak * v * v
 }
 
-pub fn intake_lift(e: &Engine, th: f64) -> f64 { window_lift(th, -e.intake_open, 180.0 + e.intake_close, e.intake_lift) }
-pub fn exhaust_lift(e: &Engine, th: f64) -> f64 { window_lift(th, 540.0 - e.exhaust_open, 720.0 + e.exhaust_close, e.exhaust_lift) }
+pub fn timing(e: &Engine, rpm: Option<f64>) -> (f64, f64, f64, f64) {
+    let (adv, ret) = match rpm {
+        Some(r) if e.vvt_intake > 0.0 || e.vvt_exhaust > 0.0 => {
+            let span = (0.8 * e.redline - e.idle).max(1.0);
+            let k = 1.0 - smoothstep(clamp((r - e.idle) / span, 0.0, 1.0));
+            (e.vvt_intake * k, e.vvt_exhaust * k)
+        }
+        _ => (0.0, 0.0),
+    };
+    (e.intake_open + adv, e.intake_close - adv, e.exhaust_open - ret, e.exhaust_close + ret)
+}
+
+pub fn intake_lift(e: &Engine, th: f64, rpm: Option<f64>) -> f64 {
+    let (ivo, ivc, _, _) = timing(e, rpm);
+    window_lift(th, -ivo, 180.0 + ivc, e.intake_lift)
+}
+pub fn exhaust_lift(e: &Engine, th: f64, rpm: Option<f64>) -> f64 {
+    let (_, _, evo, evc) = timing(e, rpm);
+    window_lift(th, 540.0 - evo, 720.0 + evc, e.exhaust_lift)
+}
 
 fn boost_bar(ind: &Induction, rpm: f64, redline: f64) -> f64 {
     match ind.kind.as_str() {
@@ -135,14 +160,22 @@ fn mach_index(e: &Engine, rpm: f64) -> f64 {
 
 pub fn volumetric_efficiency(e: &Engine, rpm: f64) -> f64 {
     let dur = intake_duration(e);
-    let peak = clamp(1800.0 + (dur - 200.0) * 35.0 + (450.0 - e.intake_runner) * 8.0, 1500.0, 12000.0);
+    let (ivo, ivc, _, evc) = timing(e, Some(rpm));
+    let peak = clamp(1800.0 + (dur - 200.0) * 35.0 + (450.0 - e.intake_runner) * 8.0 + (ivc - e.intake_close) * 40.0,
+                     1500.0, 12000.0);
     let width = 2600.0 + (dur - 200.0) * 12.0;
     let u = (rpm - peak) / width;
     let mut ve = 0.66 + 0.30 * (-u * u).exp();
     let z = mach_index(e, rpm);
     if z > 0.6 { ve /= 1.0 + 1.6 * (z - 0.6) * (z - 0.6) + 0.4 * (z - 0.6); }
-    let ov = e.intake_open + e.exhaust_close;
+    let ov = ivo + evc;
     if ov > 20.0 { ve -= (ov - 20.0) * 0.004 * clamp(1.0 - rpm / peak, 0.0, 1.0); }
+    if e.exhaust_primary > 0.0 {
+        let rx = 4.4e6 / e.exhaust_primary;
+        let a = (rpm - rx) / 1800.0;
+        let b = (rpm - rx * 0.62) / 900.0;
+        ve += 0.045 * (-a * a).exp() - 0.02 * (-b * b).exp();
+    }
     clamp(ve, 0.2, 1.15)
 }
 
@@ -188,17 +221,23 @@ pub fn run_cycle(d: &Design, rpm_in: f64, throttle: f64, step: f64) -> Cycle {
     let lam = if e.fuel == "diesel" { e.lambda_ / throttle.max(0.05) } else { e.lambda_ };
     let m_fuel = m_air / (afr_s * lam);
     let eta_comb = 0.98 * lam.min(1.0);
-    let wall = 0.12 + 0.08 * clamp(3000.0 / rpm, 0.0, 1.5);
-    let q_total = m_fuel * lhv * eta_comb * (1.0 - wall);
-    let ivc = 180.0 + e.intake_close;
-    let evo = 540.0 - e.exhaust_open;
+    let woschni = e.heat_model == "woschni";
+    let q_total = if woschni { m_fuel * lhv * eta_comb } else {
+        m_fuel * lhv * eta_comb * (1.0 - (0.12 + 0.08 * clamp(3000.0 / rpm, 0.0, 1.5))) };
+    let (_, ivc_t, evo_t, _) = timing(e, Some(rpm));
+    let ivc = 180.0 + ivc_t;
+    let evo = 540.0 - evo_t;
     let (start, wa, wm) = if e.fuel == "diesel" { (360.0 - e.spark_advance + 6.0, 6.0, 1.6) } else { (360.0 - e.spark_advance, 5.0, 2.0) };
     let duration = e.burn_duration.max(10.0);
     let norm = 1.0 - (-wa as f64).exp();
     let p_exh = p_amb * (1.0 + 0.12 * (rpm / 6000.0).powi(2)) + boost * 0.85e5;
     let dp_in = 0.05e5 * (rpm / 6000.0).powi(2) * (0.4 + 0.6 * throttle);
     let n = (720.0 / step).round() as usize;
-    let p_ivc = m_total * R_AIR * t_charge / volume(&g, ivc);
+    let v_ivc = volume(&g, ivc);
+    let p_ivc = m_total * R_AIR * t_charge / v_ivc;
+    let sp = mean_piston_speed(e, rpm);
+    let dt = step / (6.0 * rpm);
+    let bore = e.bore / 1000.0;
     let mut p = p_man - dp_in;
     let (mut p_evo, mut work, mut p_prev, mut v_prev, mut q_prev) = (0.0, 0.0, p, volume(&g, 0.0), 0.0);
     let (mut p_max, mut th_max) = (0.0f64, 0.0f64);
@@ -213,7 +252,17 @@ pub fn run_cycle(d: &Design, rpm_in: f64, throttle: f64, step: f64) -> Cycle {
                 q_prev = q_total * wiebe(th, start, duration, wa, wm) / norm;
             } else {
                 let q = q_total * wiebe(th, start, duration, wa, wm) / norm;
-                p = p + (GAMMA - 1.0) / v * (q - q_prev) - GAMMA * p / v * (v - v_prev);
+                let mut dqw = 0.0;
+                if woschni {
+                    let tg = p * v / (m_total * R_AIR);
+                    let p_mot = p_ivc * (v_ivc / v).powf(GAMMA);
+                    let mut w = 2.28 * sp;
+                    if th >= start { w += 3.24e-3 * g.vd * t_charge / (p_ivc * v_ivc) * (p - p_mot).max(0.0); }
+                    let h = 3.26 * bore.powf(-0.2) * (p / 1000.0).powf(0.8) * tg.powf(-0.55) * w.powf(0.8);
+                    let area = 2.2 * g.area + PI * bore * (v - g.vc) / g.area;
+                    dqw = WOSCHNI_SCALE * h * area * (tg - e.wall_temp) * dt;
+                }
+                p = p + (GAMMA - 1.0) / v * (q - q_prev - dqw) - GAMMA * p / v * (v - v_prev);
                 q_prev = q;
             }
             p_evo = p;

@@ -15,6 +15,12 @@ def run(argv: list[str] | None = None, open_path: str | None = None) -> int:
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("torquez")
     app.setOrganizationName("bayramkotan")
+    from pathlib import Path
+
+    from PySide6.QtGui import QIcon
+    icon = Path(__file__).with_name("assets") / "torquez.png"
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     ctx = Context()
     set_lang(ctx.settings["language"])
     THEME.set(ctx.settings["theme"])

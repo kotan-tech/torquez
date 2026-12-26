@@ -1,8 +1,23 @@
-"""Interface strings (Turkish and English)."""
+"""Interface strings: Turkish and English here, the other eight languages in locales/."""
 from __future__ import annotations
 
-LANGS = {"tr": "Türkçe", "en": "English"}
+LANGS = {"tr": "Türkçe", "en": "English", "az": "Azərbaycan türkcəsi", "de": "Deutsch", "fr": "Français",
+         "es": "Español", "ru": "Русский", "ar": "العربية", "fa": "فارسی", "zh": "中文"}
+RTL = {"ar", "fa"}
 _lang = "tr"
+_loc: dict[str, dict[str, str]] = {}
+
+
+def _locale(lang: str) -> dict:
+    """UI strings of a language other than Turkish and English (loaded on first use)."""
+    if lang not in _loc:
+        try:
+            import importlib
+            mod = importlib.import_module(f"{__package__}.locales.{lang}")
+            _loc[lang] = {"S": getattr(mod, "S", {}), "K": getattr(mod, "K", {})}
+        except ImportError:
+            _loc[lang] = {"S": {}, "K": {}}
+    return _loc[lang]
 
 S: dict[str, tuple[str, str]] = {
     # ---- app / menus
@@ -26,6 +41,9 @@ S: dict[str, tuple[str, str]] = {
     "a.howto": ("Nasıl kullanılır", "How to use"), "a.update": ("Güncellemeleri denetle…", "Check for updates…"),
     "a.about": ("torquez hakkında", "About torquez"), "a.website": ("GitHub sayfası", "GitHub page"),
     "a.presets": ("Hazır araçlar", "Preset cars"),
+    "a.compare": ("Karşılaştır", "Compare with"), "a.compare_file": ("Tasarım dosyasıyla…", "A design file…"),
+    "a.compare_current": ("Şu anki hâliyle (sonraki değişikliklere karşı)", "Its current state (against later changes)"),
+    "a.compare_off": ("Karşılaştırmayı kapat", "Stop comparing"),
     # ---- presets
     "preset.hatch": ("Hatchback 2.0 atmosferik", "Hatchback 2.0 naturally aspirated"),
     "preset.hot_hatch": ("Hot hatch 2.0 turbo, DCT", "Hot hatch 2.0 turbo, DCT"),
@@ -139,6 +157,15 @@ S: dict[str, tuple[str, str]] = {
     "v.front": ("Önden", "Front"), "v.body3d": ("3B", "3D"), "v.geometry": ("Ön görünüş geometrisi", "Front-view geometry"),
     "v.quarter": ("Çeyrek araç", "Quarter car"), "v.hydraulics": ("Fren sistemi", "Brake system"),
     "v.layout": ("Çekiş düzeni", "Drive layout"), "v.diff": ("Diferansiyel", "Differential"),
+    "v.dct": ("Çift kavrama", "Dual clutch"), "v.planetary": ("Planet dişli (otomatik)", "Planetary (automatic)"),
+    "v.rear": ("Arka aks", "Rear axle"), "v.body_motion": ("Yatma ve yunuslama", "Roll and pitch"),
+    "v.track": ("Düz pist", "Drag strip"), "v.braking": ("Fren testi", "Braking test"),
+    "v.skidpad": ("Viraj çemberi", "Skidpad"), "v.lap": ("Pist turu", "Circuit lap"),
+    "pl.low": ("kısa oran", "reduction"), "pl.direct": ("doğrudan", "direct drive"),
+    "pl.overdrive": ("overdrive", "overdrive"), "pl.reverse": ("geri", "reverse"),
+    "pl.sun": ("güneş dişli", "sun"), "pl.carrier": ("taşıyıcı", "carrier"), "pl.ring": ("çember dişli", "ring"),
+    "pl.lock": ("hepsi kilitli", "all locked"), "pl.input": ("Giriş", "Input"), "pl.held": ("Tutulan", "Held"),
+    "pl.output": ("Çıkış", "Output"),
     "c.pv": ("P–V diyagramı", "P–V diagram"), "c.ptheta": ("Silindir basıncı", "Cylinder pressure"),
     "c.valves": ("Supap zamanlaması", "Valve timing"), "c.curve": ("Tork ve güç", "Torque & power"),
     "c.cranktorque": ("Krank torku", "Crank torque"), "c.balance": ("Denge", "Balance"),
@@ -151,7 +178,9 @@ S: dict[str, tuple[str, str]] = {
     "c.ackermann": ("Ackermann eğrisi", "Ackermann curve"), "c.long": ("Boyuna kuvvet", "Longitudinal force"),
     "c.lat": ("Yanal kuvvet", "Lateral force"), "c.speedtime": ("Hız–zaman", "Speed vs time"),
     "c.rpmtime": ("Devir–zaman", "RPM vs time"), "c.results": ("Ölçümler", "Measurements"),
-    "c.loads": ("Aks yükleri", "Axle loads"),
+    "c.loads": ("Aks yükleri", "Axle loads"), "c.bumpsteer": ("Tümsek direksiyonu (bump steer)", "Bump steer"),
+    "c.brakerun": ("Frenleme hız–mesafe", "Braking speed vs distance"), "c.skid": ("Viraj çemberi", "Skidpad"),
+    "c.laptime": ("Tur hızı", "Lap speed"), "c.compare": ("Karşılaştırma", "Comparison"),
     # ---- axis / units
     "ax.rpm": ("devir/dk", "rpm"), "ax.nm": ("Nm", "Nm"), "ax.kw": ("kW", "kW"), "ax.bar": ("bar", "bar"),
     "ax.deg": ("krank açısı °", "crank angle °"), "ax.vol": ("hacim cm³", "volume cm³"),
@@ -256,6 +285,11 @@ S: dict[str, tuple[str, str]] = {
     "p.compound": ("Hamur", "Compound"), "p.pressure": ("Lastik basıncı", "Tyre pressure"),
     "p.rolling_resistance": ("Yuvarlanma direnci", "Rolling resistance"),
     "p.name": ("Tasarım adı", "Design name"),
+    "p.crank": ("Krank yapısı", "Crank type"), "p.vvt_intake": ("Emme VVT aralığı", "Intake VVT range"),
+    "p.vvt_exhaust": ("Egzoz VVT aralığı", "Exhaust VVT range"),
+    "p.exhaust_primary": ("Egzoz manifoldu boru boyu", "Header primary length"),
+    "p.heat_model": ("Isı kaybı modeli", "Heat-loss model"), "p.wall_temp": ("Silindir duvar sıcaklığı", "Cylinder wall temperature"),
+    "p.lag": ("Turbo gecikmesi", "Turbo lag"), "p.tie_rod_offset": ("Rot iç mafsal sapması", "Tie-rod pivot offset"),
     # ---- enum values
     "e.inline": ("Sıralı", "Inline"), "e.v": ("V", "V"), "e.boxer": ("Boxer (karşılıklı)", "Boxer (flat)"),
     "e.petrol": ("Benzin", "Petrol"), "e.e85": ("E85 etanol", "E85 ethanol"), "e.diesel": ("Dizel", "Diesel"),
@@ -274,6 +308,9 @@ S: dict[str, tuple[str, str]] = {
     "e.semi_slick": ("Yarı slick", "Semi-slick"), "e.winter": ("Kış", "Winter"),
     "e.bump": ("Tümsek", "Bump"), "e.pothole": ("Çukur", "Pothole"), "e.step": ("Basamak", "Step"),
     "e.washboard": ("Çamaşır tahtası yol", "Washboard"), "e.speed_hump": ("Hız kesici", "Speed hump"),
+    "e.even": ("Eşit aralıklı (ayrık muylu / çapraz düzlem)", "Even fire (split pins / cross-plane)"),
+    "e.shared_pin": ("Ortak muylu (tek-ateşli V6 / düz düzlem V8)", "Shared pins (odd-fire V6 / flat-plane V8)"),
+    "e.woschni": ("Woschni (duvar ısı geçişi)", "Woschni (wall heat transfer)"), "e.simple": ("Basit (sabit oran)", "Simple (fixed share)"),
     "e.kw": ("kW", "kW"), "e.ps": ("PS (beygir)", "PS (metric hp)"), "e.hp": ("hp", "hp"),
     # ---- demo controls
     "d.gear": ("Takılı vites", "Selected gear"), "d.clutch": ("Debriyaj pedalı", "Clutch pedal"),
@@ -284,12 +321,24 @@ S: dict[str, tuple[str, str]] = {
     "d.xray": ("Kaportayı saydam yap", "See-through body"), "d.show_engine": ("Motoru göster", "Show engine"),
     "d.front_axle": ("Ön aks", "Front axle"), "d.rear_axle": ("Arka aks", "Rear axle"),
     "d.axle": ("Aks", "Axle"),
+    "d.g": ("İvme genliği", "Acceleration amplitude"),
+    "d.auto_shift": ("Vitesleri sırayla değiştir", "Cycle through the gears"),
+    "d.syncing": ("SENKROMEÇ hızları eşitliyor", "SYNCHRO matching speeds"),
+    "d.preselected": ("hazır bekleyen", "pre-selected"),
 }
 
 
 def set_lang(lang: str) -> None:
     global _lang
     _lang = lang if lang in LANGS else "tr"
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            app.setLayoutDirection(Qt.LayoutDirection.RightToLeft if _lang in RTL else Qt.LayoutDirection.LeftToRight)
+    except ImportError:
+        pass
 
 
 def lang() -> str:
@@ -300,8 +349,24 @@ def t(key: str, *args: object) -> str:
     pair = S.get(key)
     if pair is None:
         return key
-    s = pair[0] if _lang == "tr" else pair[1]
+    if _lang == "tr":
+        s = pair[0]
+    elif _lang == "en":
+        s = pair[1]
+    else:
+        s = _locale(_lang)["S"].get(key, pair[1])
     return s.format(*args) if args else s
+
+
+def knowledge_entry(pid: str) -> tuple[str, str, str] | None:
+    """Explanation of a part in the current language when a locale file provides it."""
+    if _lang in ("tr", "en"):
+        return None
+    return _locale(_lang)["K"].get(pid)
+
+
+def is_rtl() -> bool:
+    return _lang in RTL
 
 
 def has(key: str) -> bool:
