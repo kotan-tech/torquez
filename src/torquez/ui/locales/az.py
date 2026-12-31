@@ -114,6 +114,8 @@ S = {
     "p.awd_front_split": "Önə gedən moment", "p.differential": "Diferensial növü", "p.lsd_preload": "LSD ilkin yükü",
     "p.lsd_ramp": "LSD bloklama nisbəti", "p.torsen_bias": "Torsen paylama nisbəti", "p.style": "Kuzov tipi",
     "p.material": "Kuzov materialı", "p.length": "Uzunluq", "p.width": "En", "p.height": "Hündürlük", "p.wheelbase": "Baza",
+    "p.paint": "Kuzov rəngi", "e.orange": "Narıncı", "e.red": "Qırmızı", "e.yellow": "Sarı",
+    "e.green": "Yaşıl", "e.blue": "Mavi", "e.white": "Ağ", "e.silver": "Gümüşü", "e.graphite": "Qrafit",
     "p.track_front": "Ön iz eni", "p.track_rear": "Arxa iz eni", "p.ground_clearance": "Klirens", "p.front_overhang": "Ön çıxıntı",
     "p.curb_mass": "Boş kütlə", "p.driver_mass": "Sürücü", "p.front_weight": "Önə düşən çəki",
     "p.cog_height": "Ağırlıq mərkəzinin hündürlüyü", "p.cd": "Müqavimət əmsalı (Cd)", "p.frontal_area": "Ön sahə (0 = hesabla)",

@@ -1,0 +1,32 @@
+name: macos
+run-name: "${{ inputs.version }}: macOS build (${{ inputs.parent }})"
+
+# Started only by release.yml, which adds the result to the release and removes this run again.
+# A separate run, so that a missing macOS runner cannot turn the release red.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag to build"
+        required: true
+      parent:
+        description: "Run id of the release"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    if: github.repository == 'bayramkotan/torquez'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.version }}" }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install PySide6 numpy pyinstaller
+      - run: python packaging/build.py ${{ inputs.version }}
+      - uses: actions/upload-artifact@v7
+        with: { name: portable-macos, path: "dist-portable/*", if-no-files-found: error }

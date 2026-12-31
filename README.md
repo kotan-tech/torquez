@@ -7,6 +7,9 @@ suspension, brakes, steering and tyres from the numbers you give it, animates th
 explains every part you click, and recomputes the whole car — power, 0–100 km/h, quarter mile, top
 speed, braking distance, cornering grip, fuel use — the moment you change anything.
 
+Everything is shown as a real 3D part — machined gears, castings, springs, tyres, painted bodywork —
+lit like in a studio, cut open where it matters and running at the right speeds.
+
 ```
 pip install torquez
 torquez            # open the window
@@ -28,7 +31,7 @@ tq info --preset hot_hatch
 | **07 Steering** | plan view with Ackermann geometry, rack and pinion, tie rods, turning circles | ratio, lock-to-lock, Ackermann percentage |
 | **08 Tyres** | the tyre section to scale and its contact patch; Pacejka longitudinal and lateral force curves | sizes (e.g. 225/45 R17), compound, pressure, rolling resistance |
 | **09 Test track** | the car launching down a straight with tachometer, speedometer, boost, wheelspin and gear changes; a 100–0 braking run; a 40 m skidpad; a lap of a four-corner circuit with the speed trace — every run can race a ghost of another design | — |
-| **10 3D garage** | the whole car in 3D with see-through body, engine, driveline and an exploded view | — |
+| **10 3D garage** | the whole car in a studio: painted, see-through with its machinery, or exploded; drag to turn, wheel to zoom | paint colour |
 
 Click anything — a piston, a synchro ring, a spider gear, a damper — and a card explains what it
 is and how it works, in detail or in plain words, with its live values.
@@ -40,6 +43,15 @@ The interface speaks ten languages: Türkçe, English, Azərbaycan türkcəsi, D
 Seven complete cars are built in: hatchback 2.0, hot hatch 2.0 turbo DCT, sedan 3.0 inline-6
 turbo, coupé 5.0 V8, sedan 2.5 boxer turbo AWD, SUV 2.0 turbo diesel automatic AWD, and a light
 1.6 roadster. Designs are saved as `.torquez` files (plain JSON).
+
+## The pictures
+
+No picture in torquez is stored: every part is built from your numbers as a mesh (involute gear
+teeth, tread blocks, valve springs, cast ribs, a body skinned over your profile) and rendered with
+OpenGL 3.3 — metal, paint, rubber and glass materials, soft shadows, reflections and hatched section
+faces. Without OpenGL 3.3 a built-in software renderer takes over. The picture quality follows the
+speed of the machine; `TORQUEZ_QUALITY=high` keeps it at the top and `TORQUEZ_SOFTWARE=1` forces the
+software renderer.
 
 ## The models
 

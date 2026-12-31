@@ -5,63 +5,102 @@ import math
 from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
+from ..gfx import car as K
+from ..gfx.mesh import R as R_
+from ..gfx.mesh import S, T
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..views.car_draw import draw_car_side, wheel_centres
-from ..widgets import Canvas, Chart, Dial, P, Series, cpen, heat_color, pen
+from ..views.car_draw import PLAN, car_side, ghost_side, wheel_centres
+from ..views.scene3d import RenderCanvas, studio
+from ..widgets import Canvas, Chart, Dial, P, Series, cpen, heat_color, mix, pen
 
 
-class TrackView(Canvas):
+def b_top(d: Any) -> float:
+    return max(d.body.height, 1100.0)
+
+
+def road(p: QPainter, r: QRectF, x: float, top: float, step: int, stop: float | None = None) -> list[tuple[float, int]]:
+    """Straight road for a car driving to the left that has covered ``x`` mm; returns the distance boards."""
+    left, right = r.x() - 3500, r.right() + 3500
+    rail = mix(THEME.c("canvas"), THEME.c("metal"), 0.38)
+    for k in range(int((x - right) // 2000), int((x - left) // 2000) + 1):
+        p.fillRect(QRectF(x - k * 2000, -640, 90, 640), mix(rail, THEME.c("canvas"), 0.35))
+    g = QLinearGradient(0, -800, 0, -520)
+    for u, c in ((0.0, 0.10), (0.25, 0.65), (0.45, 0.20), (0.60, 0.75), (1.0, 0.05)):
+        g.setColorAt(u, mix(THEME.c("canvas"), THEME.c("metal"), 0.12 + 0.45 * c))
+    p.fillRect(QRectF(left, -800, right - left, 280), g)
+    g = QLinearGradient(0, 0, 0, 700)
+    g.setColorAt(0, mix(THEME.c("canvas"), THEME.c("text"), 0.15))
+    g.setColorAt(1, mix(THEME.c("canvas"), THEME.c("text"), 0.07))
+    p.fillRect(QRectF(left, 0, right - left, 900), g)
+    for k in range(int((x - right) // 6000), int((x - left) // 6000) + 1):
+        p.fillRect(QRectF(x - k * 6000, 330, 3000, 46), THEME.c("text", 150))
+    if stop is not None:                         # chequered line where the car comes to rest
+        for i in range(4):
+            for j in range(6):
+                p.fillRect(QRectF(x - stop - 200 + i * 100, 20 + j * 100, 100, 100), THEME.c("text", 230) if (i + j) % 2 else QColor(12, 12, 14, 230))
+    out = []
+    for k in range(max(0, int((x - right) // (step * 1000))), int((x - left) // (step * 1000)) + 1):
+        sx = x - k * step * 1000
+        p.fillRect(QRectF(sx - 30, -top - 340, 60, top + 340), rail)
+        p.fillRect(QRectF(sx - 420, -top - 780, 840, 470), THEME.c("accent") if k == 0 else mix(THEME.c("canvas"), THEME.c("text"), 0.22))
+        out.append((sx, k * step))
+    return out
+
+
+def paint_boards(p: QPainter, cv: Canvas, boards: list[tuple[float, int]], top: float) -> None:
+    for sx, m in boards:
+        cv.label(p, cv.map(sx, -top - 545), f"{m}", THEME.c("canvas") if m == 0 else THEME.c("text"), 11, mono=True, bold=True, align=Qt.AlignmentFlag.AlignHCenter)
+
+
+class TrackView(RenderCanvas):
     """The car running down a straight, the camera following it, distance markers passing by."""
 
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, QRectF(-2200, -2000, 9000, 2500))
         self.page = page
         self.allow_zoom = False
+        self._boards: list[tuple[float, int]] = []
 
     def frame(self):
         return self.page.frame()
+
+    def prepare(self) -> None:
+        b = self.ctx.design.body
+        self.scene = QRectF(-2300, -b.height - 1150, b.length + 4200, b.height + 1750)
 
     def paint_scene(self, p: QPainter) -> None:
         d = self.ctx.design
         f = self.frame()
         x = f.x * 1000 if f else 0.0
-        b = d.body
-        base = x - 3000
-        m0 = int(base // 25000) * 25000
-        for k in range(8):
-            mx = m0 + k * 25000
-            sx = mx - x
-            if -3500 <= sx <= 8500:
-                p.setPen(cpen(THEME.c("accent") if mx == 0 else THEME.c("faint"), 1))
-                p.drawLine(QPointF(sx, 0), QPointF(sx, 400))
-        p.setPen(cpen(THEME.c("faint"), 2))
-        off = -(x % 4000)
-        for k in range(-2, 6):
-            xx = off + k * 4000
-            p.drawLine(QPointF(xx, 260), QPointF(xx + 2000, 260))
-        # the comparison car, as a ghost at its own position
+        r = self.scene
+        self._boards = road(p, r, x, b_top(d), 25)
         cf = self.page.compare_frame()
         if cf is not None and self.ctx.compare is not None:
-            p.save()
-            p.translate(cf.x * 1000 - x, 0)
-            draw_car_side(p, self.ctx.compare, None, 0.0, body_alpha=60, ghost=True, road=False)
-            p.restore()
-        ang = (f.x * 1000 / (b.height * 0.3)) if f else 0.0
-        draw_car_side(p, d, self, ang)
+            ghost_side(p, self.ctx.compare, x - cf.x * 1000)
+        rf = wheel_centres(d)[2]
+        squat = max(-2.0, min(2.0, (f.a / 9.81) * 1.6)) if f else 0.0
+        car_side(self, p, d, x / rf, pitch=squat)
         if f and getattr(f, "slip", False):
-            fc, rc, rf, rr = wheel_centres(d)
+            fc, rc, _, _ = wheel_centres(d)
             c = fc if d.driveline.drive == "fwd" else rc
-            p.setPen(cpen(THEME.c("dim", 40), 1))
-            p.setBrush(THEME.c("dim", 60))
-            for k in range(7):
-                p.drawEllipse(QPointF(c.x() + 500 + k * 220, -200 - (k % 3) * 120), 180 + k * 30, 140 + k * 20)
+            p.setPen(Qt.PenStyle.NoPen)
+            for k in range(26):
+                u = (k * 0.6180339 + self.page.t * 1.7) % 1.0
+                rr = 90 + 420 * u
+                q = QPointF(c.x() + 160 + 1500 * u, -60 - 420 * u ** 1.4 * (0.5 + ((k * 0.7548) % 1.0)))
+                g = QRadialGradient(q, rr)
+                g.setColorAt(0, QColor(225, 228, 232, int(70 * (1 - u))))
+                g.setColorAt(1, QColor(225, 228, 232, 0))
+                p.setBrush(g)
+                p.drawEllipse(q, rr, rr)
 
     def paint_overlay(self, p: QPainter) -> None:
+        paint_boards(p, self, self._boards, b_top(self.ctx.design))
         f = self.frame()
         if not f:
             return
@@ -109,6 +148,11 @@ class TrackPanel(QWidget):
         lay.addLayout(row, 2)
         self.partClicked = self.track.partClicked
 
+    def paintEvent(self, _ev) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), THEME.c("canvas"))
+        p.end()
+
     def update(self) -> None:   # noqa: D401 - refresh children
         self.track.update()
         self.speedo.update()
@@ -116,18 +160,18 @@ class TrackPanel(QWidget):
         super().update()
 
 
-class BrakingView(Canvas):
+class BrakingView(RenderCanvas):
     """100–0 km/h stop: the car slows down, the distance grows, ABS pulses."""
 
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, QRectF(-2000, -2200, 52000, 3000))
         self.page = page
         self.allow_zoom = False
+        self._boards: list[tuple[float, int]] = []
 
     def prepare(self) -> None:
-        fr = self.ctx.analysis.braking
-        L = (fr[-1].x if fr else 40) * 1000
-        self.scene = QRectF(-3000, -6000, L + 9000, 8000)
+        b = self.ctx.design.body
+        self.scene = QRectF(-6200, -b.height - 1300, b.length + 9600, b.height + 2300)
 
     def paint_scene(self, p: QPainter) -> None:
         d = self.ctx.design
@@ -135,40 +179,48 @@ class BrakingView(Canvas):
         if not fr:
             return
         f = self.page.brake_frame()
-        L = fr[-1].x * 1000
-        p.setPen(cpen(THEME.c("faint"), 1))
-        p.drawLine(QPointF(-3000, 0), QPointF(L + 6000, 0))
-        for k in range(0, int(fr[-1].x) + 11, 10):
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawLine(QPointF(k * 1000, 0), QPointF(k * 1000, 500))
-        p.setPen(pen(THEME.c("bad"), 60))
-        p.drawLine(QPointF(L + d.body.length * 0.0, -200), QPointF(L, 600))
-        # skid / ABS marks behind the car
-        p.setPen(pen(THEME.c("rubber"), 90))
-        p.drawLine(QPointF(0, 60), QPointF(f.x * 1000, 60))
+        L, x = fr[-1].x * 1000, f.x * 1000
+        self._boards = road(p, self.scene, x, b_top(d), 5, L)
+        fc, rc, rf, rr = wheel_centres(d)
+        # rubber left on the road behind the wheels
+        for c in (fc, rc):
+            p.fillRect(QRectF(c.x(), 40, x, 34), QColor(0, 0, 0, 120))
         if self.ctx.compare_analysis is not None:
             cfr = self.ctx.compare_analysis.braking
             cf = cfr[min(bisect.bisect_left([q.t for q in cfr], self.page.bt), len(cfr) - 1)]
-            p.save()
-            p.translate(cf.x * 1000, 0)
-            draw_car_side(p, self.ctx.compare, None, 0.0, body_alpha=60, ghost=True, road=False)
-            p.restore()
-        p.save()
-        p.translate(f.x * 1000, 0)
-        draw_car_side(p, d, self, 0.0, road=False)
+            ghost_side(p, self.ctx.compare, x - cf.x * 1000)
+        car_side(self, p, d, x / rf, pitch=max(-2.4, f.a / 9.81 * 2.0))
         if f.abs_active:
-            fc, rc, rf, rr = wheel_centres(d)
             for c in (fc, rc):
-                p.setPen(pen(THEME.c("accent2"), 40))
+                p.setPen(cpen(THEME.c("accent2"), 2.4))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(c, rf + 60, rf + 60)
-        p.restore()
+                p.drawEllipse(c, rf + 50, rf + 50)
 
     def paint_overlay(self, p: QPainter) -> None:
         f = self.page.brake_frame()
         fr = self.ctx.analysis.braking
         if not fr:
             return
+        paint_boards(p, self, self._boards, b_top(self.ctx.design))
+        # the whole stop as a strip: distance covered and speed left
+        x0, x1, y = 24.0, self.width() - 24.0, self.height() - 34.0
+        n = fr[-1].x
+        curve = QPainterPath(QPointF(x0, y))
+        for q in fr:
+            curve.lineTo(x0 + (x1 - x0) * q.x / n, y - 46 * q.v / fr[0].v)
+        curve.lineTo(x1, y)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(THEME.c("accent", 60))
+        p.drawPath(curve)
+        p.setPen(cpen(THEME.c("dim"), 1))
+        p.drawLine(QPointF(x0, y), QPointF(x1, y))
+        for m in range(0, int(n) + 1, 10):
+            q = QPointF(x0 + (x1 - x0) * m / n, y)
+            p.drawLine(q, QPointF(q.x(), y + 5))
+            self.label(p, QPointF(q.x(), y + 15), f"{m} m", THEME.c("dim"), 8, mono=True, align=Qt.AlignmentFlag.AlignHCenter)
+        xx = x0 + (x1 - x0) * f.x / n
+        p.setPen(cpen(THEME.c("accent"), 2))
+        p.drawLine(QPointF(xx, y - 52), QPointF(xx, y + 4))
         self.label(p, QPointF(20, 28), f"{t('v.braking')} · 100 → 0 km/h", THEME.c("accent"), 14, bold=True)
         rows = [("t", f"{f.t:5.2f} s"), ("v", f"{f.v * 3.6:5.1f} km/h"), ("x", f"{f.x:5.1f} m"),
                 ("a", f"{f.a / 9.81:+5.2f} g"), ("ABS", "●" if f.abs_active else "—"),
@@ -176,7 +228,7 @@ class BrakingView(Canvas):
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 
-class SkidpadView(Canvas):
+class SkidpadView(RenderCanvas):
     """Plan view of a 40 m circle at the grip limit: speed, lateral g, slip angles."""
 
     def __init__(self, ctx, page) -> None:
@@ -187,39 +239,35 @@ class SkidpadView(Canvas):
         d = self.ctx.design
         s = self.ctx.analysis.skidpad
         R = s.radius * 1000
-        p.setPen(pen(THEME.c("line"), 3000))
+        p.setPen(pen(mix(THEME.c("canvas"), THEME.c("text"), 0.15), 9000))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(QPointF(0, 0), R, R)
-        p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DashLine))
+        for rr in (R - 4400, R + 4400):
+            p.setPen(cpen(THEME.c("text", 120), 1.4))
+            p.drawEllipse(QPointF(0, 0), rr, rr)
+        p.setPen(cpen(THEME.c("accent2", 170), 1.2, Qt.PenStyle.DashLine))
         p.drawEllipse(QPointF(0, 0), R, R)
+        p.setPen(Qt.PenStyle.NoPen)
+        for k in range(48):                                    # cones along the inner edge
+            q = math.tau * k / 48
+            p.setBrush(QColor(255, 120, 30))
+            p.drawEllipse(QPointF((R - 5400) * math.cos(q), (R - 5400) * math.sin(q)), 330, 330)
         ring = QPainterPath()
-        ring.addEllipse(QPointF(0, 0), R + 1500, R + 1500)
+        ring.addEllipse(QPointF(0, 0), R + 4500, R + 4500)
         inner = QPainterPath()
-        inner.addEllipse(QPointF(0, 0), R - 1500, R - 1500)
+        inner.addEllipse(QPointF(0, 0), R - 4500, R - 4500)
         self.add_hit(ring.subtracted(inner), "skidpad", p)
         ang = self.page.skid_angle
         cx, cy = R * math.cos(ang), R * math.sin(ang)
-        heading = math.degrees(ang) + 90
-        p.save()
-        p.translate(cx, cy)
-        p.rotate(heading + s.slip_rear * 0.6)
-        body = QPainterPath()
-        body.addRoundedRect(QRectF(-d.body.width / 2, -d.body.length / 2, d.body.width, d.body.length), 500, 500)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("accent"))
-        p.drawPath(body)
-        self.add_hit(body, "cog", p)
-        wb = d.body.wheelbase
-        for (y, track, front) in ((-wb / 2, d.body.track_front, True), (wb / 2, d.body.track_rear, False)):
-            for side in (-1, 1):
-                p.save()
-                p.translate(side * track / 2, y)
-                if front:
-                    p.rotate(-math.degrees(math.atan(wb / R)) - 0)
-                p.setBrush(THEME.c("rubber"))
-                p.drawRoundedRect(QRectF(-110, -320, 220, 640), 60, 60)
-                p.restore()
-        p.restore()
+        yaw = -(math.degrees(ang) + 180 + s.slip_rear * 0.6)
+        zoom = 3.0                                             # the car is drawn three times its size
+        delta = math.degrees(math.atan(d.body.wheelbase / R)) + s.slip_front - s.slip_rear
+        car = T(cy, cx, 0) @ R_("z", yaw) @ S(zoom, zoom, zoom) @ T(-d.body.length / 2, 0, 0)
+        ns, sk = K.car_nodes(d, self.page.skid_angle * 30, steer=(-delta, -delta), body=R_("x", s.roll), bd=self.body(d))
+        for n in ns:
+            n.m = car @ n.m
+            n.pid = "cog"
+        self.ortho(p, ns, studio(car=sk, light=(-0.35, -0.45, 0.95)), *PLAN, radius=d.body.length * zoom, focus=(cy, cx, 0.0))
         # lateral g arrow towards the centre
         p.setPen(pen(THEME.c("ok"), 700))
         k = 0.35
@@ -247,7 +295,7 @@ class LapView(Canvas):
     def prepare(self) -> None:
         L = self.ctx.analysis.lap
         if L.x:
-            self.scene = QRectF(min(L.x) - 80, -max(L.y) - 80, max(L.x) - min(L.x) + 160, max(L.y) - min(L.y) + 160)
+            self.scene = QRectF(min(L.x) - 80, -max(L.y) - 80, (max(L.x) - min(L.x)) * 1.28 + 160, max(L.y) - min(L.y) + 160)
 
     def paint_scene(self, p: QPainter) -> None:
         L = self.ctx.analysis.lap

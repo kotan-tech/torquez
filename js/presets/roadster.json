@@ -84,6 +84,7 @@
     "body": {
       "style": "roadster",
       "material": "aluminium",
+      "paint": "silver",
       "length": 3915.0,
       "width": 1735.0,
       "height": 1235.0,

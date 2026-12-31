@@ -10,13 +10,24 @@ from ...core import chassis as C
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..views.car_draw import cog_point, dim_line, draw_car_side, draw_cog, wheel_centres
-from ..views.view3d import Car3D
-from ..widgets import Canvas, Chart, P, Series, cpen, heat_color, mix, pen
+from ..gfx import car as K
+from ..views.car_draw import car_side, cog_point, dim_line, draw_cog, outline, wheel_centres
+from ..views.car_view import Car3D
+from ..views.scene3d import RenderCanvas, studio
+from ..widgets import Chart, P, Series, cpen, heat_color, mix, pen
+
+
+PAINTS = ["orange", "red", "yellow", "green", "blue", "white", "silver", "graphite"]
 
 
 def top_at(design, x: float) -> float:
-    """Height (mm) of the body outline at distance x from the front bumper."""
+    """Height (mm) of the body outline at distance x from the front bumper, rounded like the sheet metal."""
+    w = 130.0
+    n = design.body.length
+    return sum(k * _top(design, min(max(x + q * w, 0.0), n) if 0 <= x <= n else x) for q, k in ((-2, 0.1), (-1, 0.2), (0, 0.4), (1, 0.2), (2, 0.1)))
+
+
+def _top(design, x: float) -> float:
     b = design.body
     u = x / b.length
     pts = sorted(design.body.profile, key=lambda q: q[0])
@@ -29,7 +40,7 @@ def top_at(design, x: float) -> float:
     return 0.0 if u > 1.0 else pts[-1][1] * b.height
 
 
-class ProfileEditor(Canvas):
+class ProfileEditor(RenderCanvas):
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, QRectF(-1500, -2600, 8000, 3000))
         self.page = page
@@ -38,7 +49,7 @@ class ProfileEditor(Canvas):
 
     def prepare(self) -> None:
         b = self.ctx.design.body
-        self.scene = QRectF(-1300, -b.height - 1100, b.length + 2600, b.height + 1500)
+        self.scene = QRectF(-900, -b.height - 720, b.length + 2300, b.height + 1080)
 
     def _stream(self, k: int, n: int) -> list[QPointF]:
         d = self.ctx.design
@@ -94,7 +105,11 @@ class ProfileEditor(Canvas):
         p.setPen(cpen(THEME.c("bad", 70), 1, Qt.PenStyle.DotLine))
         p.drawPath(wake)
         self.add_hit(wake, "drag", p)
-        draw_car_side(p, d, self, self.flow_t * 0.6)
+        car_side(self, p, d, self.flow_t * 0.6)
+        if self.drag_i is not None:
+            p.setPen(cpen(THEME.c("accent"), 2))
+            p.setBrush(THEME.c("accent", 30))
+            p.drawPath(outline(d))
         # pressure tint along the outline: slope facing the flow = high pressure
         pts = sorted(b.profile, key=lambda q: q[0])
         for (x0, z0), (x1, z1) in zip(pts, pts[1:]):
@@ -103,8 +118,12 @@ class ProfileEditor(Canvas):
             slope = (z1 - z0) * b.height / max((x1 - x0) * b.length, 1)
             cp = max(-1.0, min(1.0, slope * 1.6))
             col = heat_color(0.5 + cp * 0.5) if cp > 0 else mix(THEME.c("air"), THEME.c("accent2"), -cp)
-            p.setPen(pen(col, 40))
-            p.drawLine(a, c)
+            col.setAlpha(215)
+            n_ = QPointF(-(c.y() - a.y()), c.x() - a.x())
+            ln = math.hypot(n_.x(), n_.y()) or 1.0
+            off = QPointF(n_.x() / ln * -46, n_.y() / ln * -46)
+            p.setPen(pen(col, 22))
+            p.drawLine(a + off, c + off)
         # control points
         self.handles = []
         for i, (x, z) in enumerate(pts):
@@ -124,7 +143,7 @@ class ProfileEditor(Canvas):
             col = THEME.c("ok") if f < 0 else THEME.c("bad")
             p.setPen(pen(col, 18))
             top = QPointF(c.x(), -b.height - 120)
-            p.drawLine(top, QPointF(c.x(), top.y() + ln * -1 if False else top.y() - ln))
+            p.drawLine(top, QPointF(c.x(), top.y() - ln))
         drag_len = min(1600, a.drag * 1.0)
         p.setPen(pen(THEME.c("bad"), 18))
         p.drawLine(QPointF(b.length + 150, -b.height * 0.45), QPointF(b.length + 150 + drag_len, -b.height * 0.45))
@@ -140,7 +159,7 @@ class ProfileEditor(Canvas):
                 ("F_drag @200", f"{a.drag:.0f} N"), ("P_drag @200", f"{a.power / 1000:.1f} kW"),
                 ("L_front @200", f"{a.lift_front:+.0f} N"), ("L_rear @200", f"{a.lift_rear:+.0f} N")]
         self.hud(p, self.width() - 214, 16, rows, title=t("pg.aero").upper(), width=198)
-        self.label(p, QPointF(20, 28), t("knowledge" if False else "mod.body"), THEME.c("accent"), 14, bold=True)
+        self.label(p, QPointF(20, 28), t("mod.body"), THEME.c("accent"), 14, bold=True)
         self.label(p, QPointF(20, 52), "⇲ " + ("Noktaları sürükleyerek profili değiştirin" if t("ax.rpm") == "devir/dk"
                                                else "Drag the points to reshape the profile"), THEME.c("dim"), 9)
 
@@ -191,57 +210,27 @@ class ProfileEditor(Canvas):
         super().mouseReleaseEvent(ev)
 
 
-class FrontView(Canvas):
+class FrontView(RenderCanvas):
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, QRectF(-1300, -1900, 2600, 2100))
         self.page = page
 
+    def prepare(self) -> None:
+        b = self.ctx.design.body
+        self.scene = QRectF(-b.width * 0.70, -b.height - 160, b.width * 1.40, b.height + 420)
+
     def paint_scene(self, p: QPainter) -> None:
         d = self.ctx.design
         b = d.body
-        tf = C.safe_tyre(d.tyres.front)
-        r = tf.diameter / 2
         hw = b.width / 2
-        body = QPainterPath()
-        belt = b.height * 0.62
-        body.moveTo(-hw * 0.94, -b.ground_clearance)
-        body.lineTo(-hw, -belt * 0.55)
-        body.lineTo(-hw * 0.97, -belt)
-        body.lineTo(-hw * 0.74, -b.height)
-        body.lineTo(hw * 0.74, -b.height)
-        body.lineTo(hw * 0.97, -belt)
-        body.lineTo(hw, -belt * 0.55)
-        body.lineTo(hw * 0.94, -b.ground_clearance)
-        body.closeSubpath()
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("accent"))
-        p.drawPath(body)
-        self.add_hit(body, "drag", p)
-        area = QPainterPath()
-        area.addRect(QRectF(-hw, -b.height, b.width, b.height - b.ground_clearance))
-        p.setBrush(THEME.c("accent2", 30))
+        ns, sk = K.car_nodes(d, 0.4, bd=self.body(d))
+        self.ortho(p, ns, studio(car=sk, light=(-0.75, 0.35, 0.80)), (0, -1, 0), (0, 0, 1), b.length * 0.62, focus=(b.length / 2, 0.0, b.height * 0.45))
+        p.setBrush(THEME.c("accent2", 16))
         p.setPen(cpen(THEME.c("accent2"), 1, Qt.PenStyle.DashLine))
-        p.drawPath(area)
-        for side in (-1, 1):
-            w = QPainterPath()
-            w.addRoundedRect(QRectF(side * b.track_front / 2 - tf.width / 2, -2 * r, tf.width, 2 * r), 30, 30)
-            p.setBrush(THEME.c("rubber"))
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawPath(w)
-            self.add_hit(w, "contact", p)
-        gl = QPainterPath()
-        gl.moveTo(-hw * 0.9, -belt - 30)
-        gl.lineTo(-hw * 0.7, -b.height + 40)
-        gl.lineTo(hw * 0.7, -b.height + 40)
-        gl.lineTo(hw * 0.9, -belt - 30)
-        gl.closeSubpath()
-        p.setBrush(mix(THEME.c("accent2"), THEME.c("canvas"), 0.55))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(gl)
+        p.drawRect(QRectF(-hw, -b.height, b.width, b.height - b.ground_clearance))
         p.setPen(cpen(THEME.c("faint"), 1))
-        p.drawLine(QPointF(-1300, 0), QPointF(1300, 0))
-        cg = QPointF(0, -b.cog_height)
-        self.add_hit(draw_cog(p, cg, 40), "cog", p)
+        p.drawLine(QPointF(-hw * 1.35, 0), QPointF(hw * 1.35, 0))
+        self.add_hit(draw_cog(p, QPointF(0, -b.cog_height), 36), "cog", p)
 
     def paint_overlay(self, p: QPainter) -> None:
         d = self.ctx.design
@@ -272,6 +261,7 @@ class BodyPage(Page):
             P("float", "body.track_rear", 1200, 1800, 5, "mm", 0, part="wheelbase"),
             P("float", "body.ground_clearance", 60, 300, 1, "mm", 0, part="cog"),
             P("group", label="pg.mass"),
+            P("enum", "body.paint", options=PAINTS, part="profile"),
             P("enum", "body.material", options=["steel", "aluminium", "carbon"], part="car"),
             P("float", "body.curb_mass", 600, 3500, 5, "kg", 0, part="car"),
             P("float", "body.front_weight", 0.35, 0.70, 0.005, "%", 1, part="cog", scale=100),
@@ -298,6 +288,7 @@ class BodyPage(Page):
 
     def tick(self, dt: float) -> None:
         self.editor.flow_t += dt * 3
+        self.car3d.wheel_a += dt * 0.6
         self.refresh_views()
 
     def on_design(self) -> None:

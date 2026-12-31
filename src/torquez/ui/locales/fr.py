@@ -118,6 +118,8 @@ S = {
     "p.awd_front_split": "Part du couple à l'avant", "p.differential": "Type de différentiel",
     "p.lsd_preload": "Précharge autobloquant", "p.lsd_ramp": "Taux de blocage", "p.torsen_bias": "Rapport de répartition Torsen",
     "p.style": "Carrosserie", "p.material": "Matériau de caisse", "p.length": "Longueur", "p.width": "Largeur",
+    "p.paint": "Peinture", "e.orange": "Orange", "e.red": "Rouge", "e.yellow": "Jaune",
+    "e.green": "Vert", "e.blue": "Bleu", "e.white": "Blanc", "e.silver": "Argent", "e.graphite": "Graphite",
     "p.height": "Hauteur", "p.wheelbase": "Empattement", "p.track_front": "Voie avant", "p.track_rear": "Voie arrière",
     "p.ground_clearance": "Garde au sol", "p.front_overhang": "Porte-à-faux avant", "p.curb_mass": "Poids à vide",
     "p.driver_mass": "Conducteur", "p.front_weight": "Répartition des masses à l'avant", "p.cog_height": "Hauteur du centre de gravité",

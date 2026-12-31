@@ -1,147 +1,54 @@
 from __future__ import annotations
 
-import math
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath
+import numpy as np
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QPainter
 
 from ...core import chassis as C
+from ..gfx import car as K
+from ..gfx import chassis as CH
+from ..gfx import drive as DR
+from ..gfx import mesh as M
+from ..gfx.mesh import S, T
+from ..gfx.render import Mat, Node
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..widgets import Canvas, Chart, P, Series, cpen, gear_path, mix, pen, stroker_path
+from ..views.scene3d import OrbitCanvas, studio
+from ..widgets import Chart, P, Series
 
 
-class DiffView(Canvas):
-    """Top view of a differential between two half-shafts and wheels, in a turn."""
+YW = 440.0         # half distance between the wheels in the differential view (shortened axle)
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-560, -300, 1120, 600))
-        self.page = page
 
-    def paint_scene(self, p: QPainter) -> None:
+class DiffView(OrbitCanvas):
+    """Final drive and differential, opened, between two half-shafts and wheels."""
+
+    YAW, PITCH, FOV = 62.0, 24.0, 22.0
+
+    def bounds(self):
+        return (-30.0, 0.0, -6.0), 330.0
+
+    def nodes(self):
+        g = self.page
         d = self.ctx.design
-        s = self.page.state
-        case_a = self.page.case_angle
-        # wheels (top view): rectangles with tread lines moving at each wheel's speed
-        for side, wa, pid in ((-1, self.page.wheel_l, "halfshaft"), (1, self.page.wheel_r, "halfshaft")):
-            x = side * 470
-            wheel = QPainterPath()
-            wheel.addRoundedRect(QRectF(x - 45, -150, 90, 300), 14, 14)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("rubber"))
-            p.drawPath(wheel)
-            p.save()
-            p.setClipPath(wheel)
-            p.setPen(cpen(THEME.c("faint"), 2))
-            for k in range(14):
-                yy = -150 + ((k * 300 / 14 + wa * 60) % 300)
-                p.drawLine(QPointF(x - 45, yy), QPointF(x + 45, yy - 14))
-            p.restore()
-            grip = s["grip_l"] if side < 0 else 1.0
-            if grip < 0.5:
-                ice = QPainterPath()
-                ice.addRect(QRectF(x - 70, -170, 140, 340))
-                p.setBrush(THEME.c("accent2", 40))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawPath(ice)
-            self.add_hit(wheel, "contact", p)
-            # half-shaft with CV joints
-            sh = QPainterPath()
-            sh.addRect(QRectF(min(x, side * 130), -9, abs(x - side * 130), 18))
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("metal"))
-            p.drawPath(sh)
-            for cvx in (side * 160, x - side * 70):
-                p.setBrush(THEME.c("rubber"))
-                p.drawEllipse(QPointF(cvx, 0), 26, 26)
-            self.add_hit(sh, "halfshaft", p)
-            # rotating marks on the shaft
-            p.setPen(pen(THEME.c("accent"), 2))
-            for k in range(3):
-                u = (wa / (2 * math.pi) + k / 3) % 1.0
-                yy = 9 * math.cos(u * 2 * math.pi)
-                xx = side * 200 + side * (abs(x) - 300) * ((k + 0.5) / 3)
-                p.drawLine(QPointF(xx, yy - 0), QPointF(xx + 1, -yy))
-        # differential case
-        case = QPainterPath()
-        case.addEllipse(QPointF(0, 0), 130, 130)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(mix(THEME.c("cast"), THEME.c("canvas"), 0.2))
-        p.drawPath(case)
-        self.add_hit(case, "spider", p)
-        # ring gear (seen edge-on) and pinion
-        ring = QPainterPath()
-        ring.addRect(QRectF(60, -150, 34, 300))
-        p.setBrush(THEME.c("metal"))
-        p.drawPath(ring)
-        p.save()
-        p.setClipPath(ring)
-        p.setPen(cpen(THEME.c("metal_dark"), 1))
-        for k in range(20):
-            yy = -150 + ((k * 15 + case_a * 40) % 300)
-            p.drawLine(QPointF(60, yy), QPointF(94, yy + 6))
-        p.restore()
-        self.add_hit(ring, "ring_gear", p)
-        pin = QPainterPath()
-        pin.moveTo(94, -40)
-        pin.lineTo(150, -28)
-        pin.lineTo(150, 28)
-        pin.lineTo(94, 40)
-        pin.closeSubpath()
-        p.setBrush(mix(THEME.c("metal"), THEME.c("accent"), 0.3))
-        p.drawPath(pin)
-        pshaft = QPainterPath()
-        pshaft.addRect(QRectF(150, -12, 140, 24))
-        p.setBrush(THEME.c("metal_dark"))
-        p.drawPath(pshaft)
-        self.add_hit(pin, "pinion", p)
-        self.add_hit(pshaft, "propshaft", p)
-        # side gears
-        for side in (-1, 1):
-            sg = QPainterPath()
-            sg.moveTo(side * 40, -55)
-            sg.lineTo(side * 75, -70)
-            sg.lineTo(side * 75, 70)
-            sg.lineTo(side * 40, 55)
-            sg.closeSubpath()
-            p.setBrush(THEME.c("metal"))
-            p.drawPath(sg)
-            self.add_hit(sg, "side_gears", p)
-        # spider gears: rotate on their pin by the speed difference
-        spin = self.page.spider
-        for sy in (-1, 1):
-            g = gear_path(0, sy * 52, 22, 30, 10, spin * sy)
-            p.setBrush(THEME.c("accent") if abs(self.page.dw) > 0.02 else THEME.c("metal_dark"))
-            p.drawPath(g)
-            self.add_hit(g, "spider", p)
-        p.setPen(pen(THEME.c("metal_dark"), 6))
-        p.drawLine(QPointF(0, -80), QPointF(0, 80))
-        # LSD clutch packs
-        if d.driveline.differential in ("lsd",):
-            for side in (-1, 1):
-                pk = QPainterPath()
-                for k in range(5):
-                    pk.addRect(QRectF(side * (82 + k * 7), -46, 3, 92))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(THEME.c("exhaust"))
-                p.drawPath(pk)
-                self.add_hit(stroker_path(pk, 6), "lsd", p)
-        if d.driveline.differential == "torsen":
-            for sy in (-1, 1):
-                worm = QPainterPath()
-                worm.addRoundedRect(QRectF(-30, sy * 100 - 10, 60, 20), 8, 8)
-                p.setBrush(THEME.c("warn"))
-                p.setPen(cpen(THEME.c("line"), 1))
-                p.drawPath(worm)
-                self.add_hit(worm, "torsen", p)
-        if d.driveline.differential == "locked":
-            lk = QPainterPath()
-            lk.addRect(QRectF(-12, -120, 24, 240))
-            p.setBrush(THEME.c("bad", 150))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawPath(lk)
+        base = np.eye(4)
+        ns = DR.diff_nodes(d, g.case_angle, g.spider if abs(g.dw) > 0.02 else 0.0, (g.wheel_l, g.wheel_r), base)
+        for s, a in ((-1, g.wheel_l), (1, g.wheel_r)):
+            ns += DR.halfshaft_nodes((0, s * 112, 0), (0, s * (YW - 36), 0), a, 31, 12, 0.35)
+            m = T(0, s * YW, 0) @ S(0.44, 0.44, 0.44)
+            ns += K.wheel_nodes(d, False, m, s, a)
+        if float(g.demo["grip_l"]) < 0.5:
+            ns.append(Node(("ice",), lambda: M.extrude(M.rounded_rect(420, 190, 60, 10), 5, 2), Mat((0.25, 0.55, 0.75), 0.1, 0.04, 1.0), T(0, -YW, self._floor() - 1), "contact"))
+        return ns
+
+    def _floor(self) -> float:
+        return -C.safe_tyre(self.ctx.design.tyres.rear).diameter * 0.22
+
+    def look(self):
+        return studio(floor=self._floor(), reflect=0.12, hatch=8.0, car=K.text_only(self.ctx.design))
 
     def paint_overlay(self, p: QPainter) -> None:
         sp = self.page.split
@@ -149,8 +56,7 @@ class DiffView(Canvas):
         d = self.ctx.design
         self.label(p, QPointF(20, 28), t("e." + d.driveline.differential) + " · " + t("mod.driveline"),
                    THEME.c("accent"), 14, bold=True)
-        rl = self.map(-470, 190)
-        rr = self.map(470, 190)
+        rl, rr = self.project((0, -YW, -170), (0, YW, -170))
         vl, vr = self.page.v_l, self.page.v_r
         self.label(p, QPointF(rl.x(), rl.y() + 10), f"{vl * 3.6:5.1f} km/h · {sp.left:5.0f} Nm", THEME.c("text"), 9.5,
                    mono=True, align=Qt.AlignmentFlag.AlignHCenter, bg=True)
@@ -164,86 +70,21 @@ class DiffView(Canvas):
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 
-class LayoutView(Canvas):
-    """Plan view of the drivetrain: which wheels are driven and how torque is shared."""
+class LayoutView(OrbitCanvas):
+    """The running gear: which wheels are driven and how torque is shared."""
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-1200, -1300, 2400, 5600))
-        self.page = page
+    YAW, PITCH, FOV = -48.0, 34.0, 24.0
 
-    def prepare(self) -> None:
+    def bounds(self):
         b = self.ctx.design.body
-        self.scene = QRectF(-b.width * 0.9, -200, b.width * 1.8, b.length + 400)
+        return (b.length * 0.50, 0.0, 240.0), b.length * 0.345
 
-    def paint_scene(self, p: QPainter) -> None:
-        d = self.ctx.design
-        b = d.body
-        drive = d.driveline.drive
-        body = QPainterPath()
-        body.addRoundedRect(QRectF(-b.width / 2, 0, b.width, b.length), 260, 260)
-        p.setPen(cpen(THEME.c("faint"), 1.2))
-        p.setBrush(THEME.c("panel2", 120))
-        p.drawPath(body)
-        xf = b.front_overhang
-        xr = b.front_overhang + b.wheelbase
-        split = d.driveline.awd_front_split if drive == "awd" else (1.0 if drive == "fwd" else 0.0)
-        flow = THEME.c("accent")
-        for y, track, share, pid in ((xf, b.track_front, split, "halfshaft"), (xr, b.track_rear, 1 - split, "halfshaft")):
-            driven = share > 0.001
-            for side in (-1, 1):
-                w = QPainterPath()
-                w.addRoundedRect(QRectF(side * track / 2 - 110, y - 330, 220, 660), 40, 40)
-                p.setPen(cpen(THEME.c("line"), 1))
-                p.setBrush(flow if driven else THEME.c("rubber"))
-                p.drawPath(w)
-                self.add_hit(w, "contact", p)
-            ax = QPainterPath()
-            ax.addRect(QRectF(-track / 2 + 110, y - 22, track - 220, 44))
-            p.setBrush(mix(THEME.c("metal"), flow, 0.6) if driven else THEME.c("metal_dark"))
-            p.drawPath(ax)
-            self.add_hit(ax, pid, p)
-            if driven:
-                diff = QPainterPath()
-                diff.addEllipse(QPointF(0, y), 120, 120)
-                p.setBrush(THEME.c("metal"))
-                p.drawPath(diff)
-                self.add_hit(diff, "spider", p)
-        # engine + gearbox
-        e = d.engine
-        eng_l = 160 + (e.bore + 12) * (e.cylinders if e.layout == "inline" else (e.cylinders + 1) // 2)
-        if drive == "fwd":
-            eng = QRectF(-eng_l / 2 - 150, xf - 520, eng_l, 420)
-            gb = QRectF(eng.right(), xf - 420, 320, 300)
-        else:
-            eng = QRectF(-260, xf - 300, 520, eng_l)
-            gb = QRectF(-170, eng.bottom(), 340, 520)
-        pe = QPainterPath()
-        pe.addRoundedRect(eng, 30, 30)
-        p.setBrush(THEME.c("cast"))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(pe)
-        self.add_hit(pe, "block", p)
-        pg = QPainterPath()
-        pg.addRoundedRect(gb, 30, 30)
-        p.setBrush(mix(THEME.c("cast"), THEME.c("metal"), 0.3))
-        p.drawPath(pg)
-        self.add_hit(pg, "countershaft", p)
-        if drive in ("rwd", "awd"):
-            ps = QPainterPath()
-            ps.addRect(QRectF(-25, gb.bottom(), 50, xr - 120 - gb.bottom()))
-            p.setBrush(mix(THEME.c("metal"), flow, 0.6))
-            p.drawPath(ps)
-            self.add_hit(ps, "propshaft", p)
-        if drive == "awd":
-            tc = QPainterPath()
-            tc.addRoundedRect(QRectF(-120, gb.bottom() - 80, 240, 160), 30, 30)
-            p.setBrush(THEME.c("warn"))
-            p.drawPath(tc)
-            self.add_hit(tc, "transfer", p)
-            fs = QPainterPath()
-            fs.addRect(QRectF(80, xf + 120, 40, gb.bottom() - xf - 200))
-            p.setBrush(mix(THEME.c("metal"), flow, 0.6))
-            p.drawPath(fs)
+    def nodes(self):
+        a = self.page.case_angle
+        return CH.running_gear(self.ctx.design, a * 400, a, flow=0.75)
+
+    def look(self):
+        return studio(floor=0.0, reflect=0.12, car=K.text_only(self.ctx.design))
 
     def paint_overlay(self, p: QPainter) -> None:
         d = self.ctx.design
@@ -252,6 +93,11 @@ class LayoutView(Canvas):
         self.label(p, QPointF(20, 28), t("e." + drive), THEME.c("accent"), 14, bold=True)
         self.label(p, QPointF(20, 52), f"{t('d.front_axle')} {split * 100:.0f}%   ·   {t('d.rear_axle')} {(1 - split) * 100:.0f}%",
                    THEME.c("dim"), 10, mono=True)
+        b = d.body
+        for x, y, share in ((b.front_overhang, b.track_front / 2, split), (b.front_overhang + b.wheelbase, b.track_rear / 2, 1 - split)):
+            if share > 0.001:
+                for q in self.project((x, -y, 760), (x, y, 760)):
+                    self.label(p, q, f"{share * 50:.0f}%", THEME.c("accent"), 11, mono=True, bold=True, align=Qt.AlignmentFlag.AlignHCenter, bg=True)
 
 
 class DrivelinePage(Page):

@@ -84,6 +84,7 @@
     "body": {
       "style": "coupe",
       "material": "steel",
+      "paint": "yellow",
       "length": 4790.0,
       "width": 1916.0,
       "height": 1380.0,

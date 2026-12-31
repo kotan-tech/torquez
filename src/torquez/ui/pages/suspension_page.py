@@ -3,147 +3,76 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtGui import QLinearGradient, QPainter, QPainterPath
 
 from ...core import chassis as C
+from ..gfx import car as K
+from ..gfx import chassis as CH
+from ..gfx import mesh as M
+from ..gfx.mesh import R, T
+from ..gfx.render import Node
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..widgets import Canvas, Chart, P, Series, cpen, mix, pen, stroker_path
+from ..views.car_draw import car_side, cog_point, draw_cog, wheel_centres
+from ..views.scene3d import OrbitCanvas, RenderCanvas, studio
+from ..widgets import Chart, P, Series, cpen, mix, pen
 
 
-def spring_path(a: QPointF, b: QPointF, coils: int, width: float) -> QPainterPath:
-    dx, dy = b.x() - a.x(), b.y() - a.y()
-    ln = math.hypot(dx, dy) or 1
-    nx, ny = -dy / ln, dx / ln
-    path = QPainterPath()
-    path.moveTo(a)
-    for k in range(1, coils * 2 + 1):
-        u = k / (coils * 2 + 1)
-        s = 1 if k % 2 else -1
-        path.lineTo(a.x() + dx * u + nx * width * s, a.y() + dy * u + ny * width * s)
-    path.lineTo(b)
-    return path
+class LinkageView(OrbitCanvas):
+    """One front corner moving through its travel."""
 
+    YAW, PITCH, FOV = 62.0, 9.0, 24.0
 
-class LinkageView(Canvas):
-    """Front view of the front-left corner: arms, upright, wheel, spring/damper, moving through travel."""
+    def _hub(self) -> tuple[float, float, float]:
+        b = self.ctx.design.body
+        return 0.0, b.track_front / 2, C.safe_tyre(self.ctx.design.tyres.front).diameter / 2
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-200, -1100, 1300, 1260))
-        self.page = page
+    def bounds(self):
+        _, y, z = self._hub()
+        return (0.0, y - 190, z + 145), 520.0
 
-    def prepare(self) -> None:
-        h = self.ctx.design.body.track_front / 2
-        self.scene = QRectF(h - 1150, -1100, 1500, 1280)
+    def nodes(self):
+        d = self.ctx.design
+        w = self._hub()
+        ps = self._pose = C.wishbone_pose(d, self.page.travel)
+        ns = CH.front_corner(d, w, 1, self.page.travel, 0.0, self.page.phase * 0.4, pose=ps)
+        ps0 = C.wishbone_pose(d, 0.0)
+        dy = w[1] - ((ps0.lower_outer[0] + ps0.upper_outer[0]) / 2 + 110)
+        dz = w[2] - ((ps0.lower_outer[1] + ps0.upper_outer[1]) / 2 - 40)
+
+        def at(q: tuple[float, float], x: float = 0.0) -> tuple[float, float, float]:
+            return (x, q[0] + dy, q[1] + dz)
+        li, lo, ui, uo = at(ps.lower_inner), at(ps.lower_outer), at(ps.upper_inner), at(ps.upper_outer)
+        mix_ = lambda a, b, u: tuple(p + (q - p) * u for p, q in zip(a, b))      # noqa: E731
+        self._pts = {"la": mix_(li, lo, 0.35), "ua": mix_(uo, ui, 0.25), "sp": mix_(uo, ui, 0.75) if d.suspension.front_type == "macpherson" else (0, lo[1] - 160, lo[2] + 330),
+                     "up": mix_(lo, uo, 0.45), "tr": (128, li[1] + 110, li[2] + 60)}
+        # body side: strut tower and chassis rail
+        ns.append(Node(("rail",), lambda: M.merge([M.rbox(620, 96, 120, 14, 5), M.xform(M.rbox(560, 60, 8, 6, 2), T(0, 0, 64))]), CH.BLACK_PAINT, T(0, li[1] - 74, li[2] + 4), "sprung"))
+        if d.suspension.front_type == "macpherson":
+            ns.append(Node(("tower", round(ui[1] - li[1])), lambda h=ui[2] - li[2] - 60, y=ui[1] - li[1] + 74: M.merge([
+                M.xform(M.ring_extrude(M.circle(128, 48), M.circle(40, 48), 7, 2), T(0, y, h + 58)),
+                M.xform(M.rbox(230, 8, h - 40, 4, 2), T(0, y - 128, h / 2 + 40)),
+                M.xform(M.rbox(10, 128, h - 40, 4, 2), T(-112, y - 66, h / 2 + 40))]), CH.BLACK_PAINT, T(0, li[1] - 74, li[2] + 4), "sprung"))
+        self._floor = w[2] - w[2] + (((ps.lower_outer[1] + ps.upper_outer[1]) - (ps0.lower_outer[1] + ps0.upper_outer[1])) / 2)
+        return ns
+
+    def look(self):
+        return studio(floor=self._floor, reflect=0.10, car=K.text_only(self.ctx.design), light=(0.62, -0.50, 0.80))
 
     def paint_scene(self, p: QPainter) -> None:
-        d = self.ctx.design
-        s = d.suspension
-        travel = self.page.travel
-        pose = C.wishbone_pose(d, travel)
-        flip = lambda q: QPointF(q[0], -q[1])  # noqa: E731
-        lo, uo, li, ui = flip(pose.lower_outer), flip(pose.upper_outer), flip(pose.lower_inner), flip(pose.upper_inner)
-        tyre = C.safe_tyre(d.tyres.front)
-        R = tyre.diameter / 2
-        W = tyre.width
-        # wheel attached to the upright, tilted by camber
-        cam = math.radians(pose.camber)
-        hub = QPointF(lo.x() + 120 * math.cos(cam), lo.y() - (R - 150 - travel * 0) - 0)
-        hub = QPointF((lo.x() + uo.x()) / 2 + 110, (lo.y() + uo.y()) / 2 + 40)
-        p.save()
-        p.translate(hub)
-        p.rotate(-pose.camber)
-        wheel = QPainterPath()
-        wheel.addRoundedRect(QRectF(-W / 2, -R, W, 2 * R), 40, 40)
-        rim = QPainterPath()
-        rim.addRect(QRectF(-W / 2 + 20, -tyre.rim * 25.4 / 2, W - 40, tyre.rim * 25.4))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("rubber"))
-        p.drawPath(wheel.subtracted(rim))
-        p.setBrush(mix(THEME.c("metal"), THEME.c("canvas"), 0.3))
-        p.drawPath(rim)
-        self.add_hit(wheel.subtracted(rim), "camber", p)
-        p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DashLine))
-        p.drawLine(QPointF(0, -R - 80), QPointF(0, R + 80))
-        p.restore()
-        # ground under the tyre follows the travel
-        ground_y = hub.y() + R
-        p.setPen(cpen(THEME.c("faint"), 1))
-        p.drawLine(QPointF(hub.x() - 500, ground_y), QPointF(hub.x() + 500, ground_y))
-        # body side (chassis) block
-        ch = QPainterPath()
-        ch.addRect(QRectF(li.x() - 260, -1050, 220, 1050 - 60))
-        p.setBrush(mix(THEME.c("cast"), THEME.c("canvas"), 0.3))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(ch)
-        self.add_hit(ch, "sprung", p)
-        # arms
-        la = QPainterPath()
-        la.moveTo(li)
-        la.lineTo(lo)
-        p.setPen(pen(THEME.c("metal"), 22))
-        p.drawPath(la)
-        self.add_hit(stroker_path(la, 30), "lower_arm", p)
-        # upright
-        up = QPainterPath()
-        up.moveTo(lo)
-        up.lineTo(uo)
-        p.setPen(pen(THEME.c("metal_dark"), 28))
-        p.drawPath(up)
-        self.add_hit(stroker_path(up, 34), "upright", p)
-        if s.front_type == "macpherson":
-            top = ui
-            st = QPainterPath()
-            st.moveTo(uo)
-            st.lineTo(top)
-            p.setPen(pen(THEME.c("metal"), 34))
-            p.drawPath(st)
-            self.add_hit(stroker_path(st, 40), "strut", p)
-            mid = QPointF((uo.x() + top.x()) / 2, (uo.y() + top.y()) / 2)
-            sp = spring_path(QPointF(mid.x() + (top.x() - mid.x()) * 0.1, mid.y() + (top.y() - mid.y()) * 0.1), top, 7, 60)
-            p.setPen(pen(THEME.c("accent2"), 7))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(sp)
-            self.add_hit(stroker_path(sp, 120), "spring", p)
-        else:
-            ua = QPainterPath()
-            ua.moveTo(ui)
-            ua.lineTo(uo)
-            p.setPen(pen(THEME.c("metal"), 18))
-            p.drawPath(ua)
-            self.add_hit(stroker_path(ua, 30), "upper_arm", p)
-            # coil-over from the lower arm to the body
-            base = QPointF(li.x() + (lo.x() - li.x()) * 0.7, li.y() + (lo.y() - li.y()) * 0.7)
-            topm = QPointF(base.x() - 60, -760)
-            sp = spring_path(base, topm, 8, 55)
-            p.setPen(pen(THEME.c("accent2"), 7))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(sp)
-            self.add_hit(stroker_path(sp, 120), "spring", p)
-            dm = QPainterPath()
-            dm.moveTo(base)
-            dm.lineTo(topm)
-            p.setPen(pen(THEME.c("warn"), 14))
-            p.drawPath(dm)
-            self.add_hit(stroker_path(dm, 16), "damper", p)
-        # joints
-        for q in (li, lo, uo, ui):
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("canvas"))
-            p.drawEllipse(q, 16, 16)
-        # instant centre (extensions of the arms)
-        if s.front_type != "macpherson":
-            p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DotLine))
-            for a_, b_ in ((li, lo), (ui, uo)):
-                dx, dy = a_.x() - b_.x(), a_.y() - b_.y()
-                p.drawLine(b_, QPointF(b_.x() + dx * 4, b_.y() + dy * 4))
-        self._pose = pose
-        self._hub = hub
+        ns = self.nodes()
+        self.shoot(p, ns, self.camera(), self.look())
 
     def paint_overlay(self, p: QPainter) -> None:
         pose = self._pose
+        n = self._pts
+        strut = self.ctx.design.suspension.front_type == "macpherson"
+        for pid, pt, dx, dy in (("lower_arm", n["la"], -60, 46), ("strut" if strut else "upper_arm", n["ua"], -70, -30), ("spring", n["sp"], -80, -10), ("upright", n["up"], -90, 6),
+                                ("tie_rod", n["tr"], -70, 26)):
+            self.callout3d(p, pt, pid, dx, dy)
         d = self.ctx.design
         self.label(p, QPointF(20, 28), t("e." + d.suspension.front_type), THEME.c("accent"), 14, bold=True)
         rows = [(t("d.travel"), f"{pose.travel:+.0f} mm"), (t("p.static_camber"), f"{pose.camber:+.2f}°"),
@@ -154,88 +83,65 @@ class LinkageView(Canvas):
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 
-class QuarterCarView(Canvas):
-    """Sprung mass on spring+damper, unsprung mass on the tyre spring, rolling over the road."""
+class QuarterCarView(RenderCanvas):
+    """Sprung mass on spring and damper, wheel on its tyre, rolling over the road."""
 
     def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-900, -1100, 1800, 1300))
+        super().__init__(ctx, QRectF(-900, -1150, 1800, 1310))
         self.page = page
 
     def paint_scene(self, p: QPainter) -> None:
         run = self.page.run
-        i = self.page.qi
         if not run.t:
             return
-        k = min(i, len(run.t) - 1)
-        sc = 4000.0       # exaggerate displacement on screen (m -> mm * 4)
-        run.road[k] * sc
-        zw = run.wheel[k] * sc
-        zb = run.body[k] * sc
-        v = float(self.page.demo["speed"]) / 3.6
-        x_now = v * run.t[k]
-        # road profile scrolling under the wheel
+        d = self.ctx.design
+        k = min(self.page.qi, len(run.t) - 1)
+        sc = 4000.0       # displacements are drawn four times larger
+        zw, zb = run.wheel[k] * sc, run.body[k] * sc
+        x_now = float(self.page.demo["speed"]) / 3.6 * run.t[k]
+        rt = C.safe_tyre(d.tyres.front).diameter / 2
+        hub = rt + zw
+        base = rt + 560 + zb
+        ns = K.wheel_nodes(d, True, T(0, -60, hub), -1, x_now * 1000 / rt)
+        ns += CH.coilover((0, 96, hub + 10), (0, 96, base + 8), 62, 6.4, 6.5, 0.5, 548.0)
+        ns.append(Node(("qhub",), lambda: M.merge([M.xform(M.rbox(110, 190, 70, 14, 6), T(0, 10, 0)), M.xform(M.rbox(150, 60, 34, 10, 4), T(0, 96, 6))]), CH.ARM, T(0, 0, hub), "sprung"))
+
+        def mass() -> np.ndarray:
+            q = [M.xform(M.rbox(880, 330, 150, 26, 9), T(0, 60, 75)), M.xform(M.rbox(820, 300, 16, 20, 5), T(0, 60, 156))]
+            q += [M.xform(M.bolt(30), T(sx * 380, 60 + sy * 110, 164)) for sx in (-1, 1) for sy in (-1, 1)]
+            q += [M.xform(M.rbox(14, 336, 154, 4, 2), T(x, 60, 75)) for x in (-260, 260)]
+            return M.merge(q)
+        ns.append(Node(("qmass",), mass, K.paint(d), T(0, 0, base), "sprung"))
+        # road: drawn first, the wheel stands in front of it
         road = QPainterPath()
-        first = True
         for j in range(-90, 91):
-            xx = j * 10.0
-            xm = x_now + xx / 1000.0 * 1.0
-            from ...core.chassis import road_profile
-            y = -road_profile(self.page.demo["road"], xm) * sc
-            pt = QPointF(xx * 1.0, y)
-            if first:
-                road.moveTo(pt)
-                first = False
-            else:
-                road.lineTo(pt)
-        road.lineTo(900, 160)
-        road.lineTo(-900, 160)
+            y = -C.road_profile(self.page.demo["road"], x_now + j / 100.0) * sc
+            (road.moveTo if j == -90 else road.lineTo)(QPointF(j * 10.0, y))
+        edge = QPainterPath(road)
+        road.lineTo(900, 170)
+        road.lineTo(-900, 170)
         road.closeSubpath()
-        p.setPen(cpen(THEME.c("faint"), 1.2))
-        p.setBrush(THEME.c("panel2"))
+        g = QLinearGradient(0, -40, 0, 170)
+        g.setColorAt(0, mix(THEME.c("panel2"), THEME.c("text"), 0.16))
+        g.setColorAt(1, THEME.c("panel"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(g)
         p.drawPath(road)
-        self.add_hit(road, "road", p)
-        # tyre (spring)
-        wy = -260 - zw
-        tyre = QPainterPath()
-        tyre.addEllipse(QPointF(0, wy), 250, 250)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("rubber"))
-        p.drawPath(tyre)
-        self.add_hit(tyre, "tyre_spring", p)
-        p.setBrush(THEME.c("metal"))
-        p.drawEllipse(QPointF(0, wy), 150, 150)
-        # unsprung block
-        um = QPainterPath()
-        um.addRoundedRect(QRectF(-170, wy - 40, 340, 80), 10, 10)
-        p.setBrush(THEME.c("metal_dark"))
-        p.drawPath(um)
-        self.add_hit(um, "sprung", p)
-        # sprung mass
-        by = -900 - zb
-        body = QPainterPath()
-        body.addRoundedRect(QRectF(-420, by - 120, 840, 240), 12, 12)
-        p.setBrush(THEME.c("accent"))
-        p.drawPath(body)
-        self.add_hit(body, "sprung", p)
-        # spring and damper between them
-        sp = spring_path(QPointF(-110, wy - 40), QPointF(-110, by + 120), 9, 45)
-        p.setPen(pen(THEME.c("accent2"), 9))
+        p.save()
+        p.setClipPath(road)
+        p.setBrush(THEME.c("dim", 60))
+        for j in range(150):                         # aggregate in the asphalt, moving with the road
+            u = (j * 0.6180339887) % 1.0
+            v = (j * 0.7548776662) % 1.0
+            xx = ((u * 1800 - x_now * 1000) % 1800) - 900
+            r = 3 + 6 * ((j * 0.5698402910) % 1.0)
+            p.drawEllipse(QPointF(xx, -60 + v * 230), r, r * 0.7)
+        p.restore()
+        p.setPen(cpen(THEME.c("dim"), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(sp)
-        self.add_hit(stroker_path(sp, 100), "spring", p)
-        top_y = by + 120
-        bot_y = wy - 40
-        mid = (top_y + bot_y) / 2
-        cyl = QPainterPath()
-        cyl.addRect(QRectF(80, mid, 70, bot_y - mid))
-        rod = QPainterPath()
-        rod.addRect(QRectF(106, top_y, 18, mid - top_y + 40))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("warn"))
-        p.drawPath(cyl)
-        p.setBrush(THEME.c("metal"))
-        p.drawPath(rod)
-        self.add_hit(cyl.united(rod), "damper", p)
+        p.drawPath(edge)
+        self.add_hit(road, "road", p)
+        self.ortho(p, ns, studio(car=K.text_only(d), light=(-0.40, -0.72, 0.80)), (1, 0, 0), (0, 0, 1), 760, focus=(0.0, 0.0, 480.0))
 
     def paint_overlay(self, p: QPainter) -> None:
         run = self.page.run
@@ -251,129 +157,39 @@ class QuarterCarView(Canvas):
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 
-class RearAxleView(Canvas):
+class RearAxleView(OrbitCanvas):
     """The rear axle seen from behind, both wheels, with the body rolling in a corner."""
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-1300, -1600, 2600, 1800))
-        self.page = page
+    YAW, PITCH, FOV = 78.0, 10.0, 24.0
+
+    def _axle(self) -> tuple[float, float]:
+        b = self.ctx.design.body
+        return b.front_overhang + b.wheelbase, C.safe_tyre(self.ctx.design.tyres.rear).diameter / 2
+
+    def bounds(self):
+        x, r = self._axle()
+        return (x, 0.0, r + 150), self.ctx.design.body.width * 0.52
+
+    def nodes(self):
+        d = self.ctx.design
+        x, r = self._axle()
+        roll = T(0, 0, 80) @ R("x", -self.page.roll_deg) @ T(0, 0, -80)
+
+        def on(px: float, py: float, pz: float) -> np.ndarray:
+            return (roll @ np.array([px, py, pz, 1.0]))[:3]
+        ns = CH.rear_axle(d, x, r, on, angle=self.page.phase * 0.5, twist=self.page.roll_deg * 1.6)
+        ht = d.body.track_rear / 2
+        ns += CH.arb(ht - 210, x + 190, r - 30, x + 40, r - 40, 9.5, roll, self.page.roll_deg * 5)
+        b, sk = K.body_nodes(d, roll, 0.06, bd=self.body(d))
+        self._sk = K.with_text(sk, d)
+        return ns + b
+
+    def look(self):
+        return studio(floor=0.0, reflect=0.10, car=self._sk, light=(0.62, -0.42, 0.82))
 
     def paint_scene(self, p: QPainter) -> None:
-        d = self.ctx.design
-        b = d.body
-        s = d.suspension
-        ty = C.safe_tyre(d.tyres.rear)
-        R = ty.diameter / 2
-        W = ty.width
-        ht = b.track_rear / 2
-        roll = self.page.roll_deg
-        rr = math.radians(roll)
-        p.setPen(cpen(THEME.c("faint"), 1))
-        p.drawLine(QPointF(-1300, 0), QPointF(1300, 0))
-        # body, rotating about a roll centre 80 mm above the road
-        rc = QPointF(0, -80)
-        p.save()
-        p.translate(rc)
-        p.rotate(roll)
-        p.translate(-rc)
-        body = QPainterPath()
-        hw = b.width / 2
-        body.moveTo(-hw * 0.95, -b.ground_clearance - 120)
-        body.lineTo(-hw, -b.height * 0.5)
-        body.lineTo(-hw * 0.78, -b.height)
-        body.lineTo(hw * 0.78, -b.height)
-        body.lineTo(hw, -b.height * 0.5)
-        body.lineTo(hw * 0.95, -b.ground_clearance - 120)
-        body.closeSubpath()
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("accent", 150))
-        p.drawPath(body)
-        self.add_hit(body, "sprung", p)
-        glass = QPainterPath()
-        glass.moveTo(-hw * 0.82, -b.height * 0.62)
-        glass.lineTo(-hw * 0.68, -b.height * 0.95)
-        glass.lineTo(hw * 0.68, -b.height * 0.95)
-        glass.lineTo(hw * 0.82, -b.height * 0.62)
-        glass.closeSubpath()
-        p.setBrush(mix(THEME.c("accent2"), THEME.c("canvas"), 0.55))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(glass)
-        p.setBrush(THEME.c("bad", 220))
-        for side in (-1, 1):
-            p.drawRoundedRect(QRectF(side * hw * 0.88 - (0 if side > 0 else -0) - (120 if side > 0 else 0), -b.height * 0.56,
-                                     120, 60), 12, 12)
-        p.restore()
-
-        def on_body(x: float, y: float) -> QPointF:
-            dx, dy = x - rc.x(), y - rc.y()
-            return QPointF(rc.x() + dx * math.cos(rr) - dy * math.sin(rr), rc.y() + dx * math.sin(rr) + dy * math.cos(rr))
-
-        hubs = []
-        for side in (-1, 1):
-            c = QPointF(side * ht, -R)
-            hubs.append(c)
-            w = QPainterPath()
-            w.addRoundedRect(QRectF(c.x() - W / 2, -2 * R, W, 2 * R), 40, 40)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("rubber"))
-            p.drawPath(w)
-            self.add_hit(w, "contact", p)
-            # spring + damper from hub to body
-            top = on_body(side * (ht - 160), -R - 430)
-            sp = spring_path(QPointF(c.x() - side * 160, c.y() - 40), top, 7, 45)
-            p.setPen(pen(THEME.c("accent2"), 7))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(sp)
-            self.add_hit(stroker_path(sp, 100), "spring", p)
-        kind = s.rear_type
-        L, Rh = hubs
-        if kind == "torsion_beam":
-            beam = QPainterPath()
-            beam.moveTo(L.x() + 120, L.y())
-            beam.cubicTo(-200, L.y() - roll * 6, 200, R_.y() + roll * 6 if (R_ := Rh) else 0, Rh.x() - 120, Rh.y())
-            p.setPen(pen(THEME.c("metal"), 36))
-            p.drawPath(beam)
-            self.add_hit(stroker_path(beam, 40), "torsion_beam", p)
-        elif kind == "multilink":
-            for c, side in ((L, -1), (Rh, 1)):
-                for k, (dy, bx) in enumerate(((-140, 380), (60, 420), (-20, 300))):
-                    a = QPointF(c.x() - side * 90, c.y() + dy)
-                    bpt = on_body(side * (ht - bx), -R + dy - 40)
-                    ln = QPainterPath()
-                    ln.moveTo(a)
-                    ln.lineTo(bpt)
-                    p.setPen(pen(THEME.c("metal") if k < 2 else THEME.c("warn"), 16 if k < 2 else 11))
-                    p.drawPath(ln)
-                    self.add_hit(stroker_path(ln, 24), "multilink", p)
-        else:
-            for c, side in ((L, -1), (Rh, 1)):
-                lo = QPainterPath()
-                lo.moveTo(c.x() - side * 90, c.y() + 90)
-                lo.lineTo(on_body(side * (ht - 450), -R + 90))
-                p.setPen(pen(THEME.c("metal"), 20))
-                p.drawPath(lo)
-                self.add_hit(stroker_path(lo, 26), "lower_arm", p)
-                up = QPainterPath()
-                up.moveTo(c.x() - side * 90, c.y() - 180)
-                if kind == "macpherson":
-                    up.lineTo(on_body(side * (ht - 200), -R - 520))
-                    pid = "strut"
-                else:
-                    up.lineTo(on_body(side * (ht - 380), -R - 160))
-                    pid = "upper_arm"
-                p.setPen(pen(THEME.c("metal_dark"), 18))
-                p.drawPath(up)
-                self.add_hit(stroker_path(up, 26), pid, p)
-        # anti-roll bar
-        arb = QPainterPath()
-        arb.moveTo(on_body(-ht + 260, -R + 20))
-        arb.lineTo(on_body(ht - 260, -R + 20))
-        p.setPen(pen(THEME.c("ok"), 9))
-        p.drawPath(arb)
-        self.add_hit(stroker_path(arb, 16), "arb", p)
-        p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DotLine))
-        p.setBrush(THEME.c("text"))
-        p.drawEllipse(rc, 14, 14)
+        ns = self.nodes()
+        self.shoot(p, ns, self.camera(), self.look())
 
     def paint_overlay(self, p: QPainter) -> None:
         d = self.ctx.design
@@ -383,7 +199,7 @@ class RearAxleView(Canvas):
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 
-class BodyMotionView(Canvas):
+class BodyMotionView(RenderCanvas):
     """The whole car pitching under acceleration and braking, with the load moving between axles."""
 
     def __init__(self, ctx, page) -> None:
@@ -392,36 +208,21 @@ class BodyMotionView(Canvas):
 
     def prepare(self) -> None:
         b = self.ctx.design.body
-        self.scene = QRectF(-700, -b.height - 700, b.length + 1400, b.height + 1300)
+        self.scene = QRectF(-300, -b.height - 420, b.length + 600, b.height + 1080)
 
     def paint_scene(self, p: QPainter) -> None:
-        from ..views.car_draw import cog_point, draw_car_side, draw_cog, wheel_centres
         d = self.ctx.design
-        cg = cog_point(d)
         fc, rc, rf, rr = wheel_centres(d)
-        pitch = self.page.pitch_deg
-        p.save()
-        p.translate(cg)
-        p.rotate(-pitch)
-        p.translate(-cg)
-        draw_car_side(p, d, None, 0.0, body_alpha=230, wheels=False, road=False)
-        p.restore()
+        car_side(self, p, d, self.page.phase * 2.0, pitch=self.page.pitch_deg)
         p.setPen(cpen(THEME.c("faint"), 1))
-        p.drawLine(QPointF(-400, 0), QPointF(d.body.length + 400, 0))
-        from ..views.car_draw import draw_wheel
-        tf, trr = C.safe_tyre(d.tyres.front), C.safe_tyre(d.tyres.rear)
-        draw_wheel(p, fc, rf, tf.rim * 25.4 / 2, 0, self)
-        draw_wheel(p, rc, rr, trr.rim * 25.4 / 2, 0, self)
-        self.add_hit(draw_cog(p, cg, 40), "cog", p)
+        p.drawLine(QPointF(-280, 0), QPointF(d.body.length + 280, 0))
+        self.add_hit(draw_cog(p, cog_point(d), 40), "cog", p)
         loads = C.loads(d, 0.0, self.page.ax * 9.81)
         tot = loads.front + loads.rear
         for c, w in ((fc, loads.front), (rc, loads.rear)):
             h = 1100 * w / tot
-            p.setPen(pen(THEME.c("accent"), 26))
-            p.drawLine(QPointF(c.x(), 120), QPointF(c.x(), 120 + h * 0.5))
-        box = QPainterPath()
-        box.addRect(QRectF(0, -d.body.height, d.body.length, d.body.height))
-        self.add_hit(box, "sprung", p)
+            p.setPen(pen(THEME.c("accent"), 24))
+            p.drawLine(QPointF(c.x(), 150), QPointF(c.x(), 150 + h * 0.5))
         self._l = (fc, rc, loads)
 
     def paint_overlay(self, p: QPainter) -> None:

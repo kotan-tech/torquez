@@ -110,6 +110,8 @@ S = {
     "p.mesh_efficiency": "КПД зацепления", "p.reverse": "Задний ход", "p.drive": "Тип привода", "p.awd_front_split": "Момент на переднюю ось",
     "p.differential": "Тип дифференциала", "p.lsd_preload": "Преднатяг LSD", "p.lsd_ramp": "Коэффициент блокировки LSD",
     "p.torsen_bias": "Коэффициент Torsen", "p.style": "Тип кузова", "p.material": "Материал кузова", "p.length": "Длина",
+    "p.paint": "Цвет кузова", "e.orange": "Оранжевый", "e.red": "Красный", "e.yellow": "Жёлтый",
+    "e.green": "Зелёный", "e.blue": "Синий", "e.white": "Белый", "e.silver": "Серебристый", "e.graphite": "Графитовый",
     "p.width": "Ширина", "p.height": "Высота", "p.wheelbase": "Колёсная база", "p.track_front": "Передняя колея",
     "p.track_rear": "Задняя колея", "p.ground_clearance": "Клиренс", "p.front_overhang": "Передний свес", "p.curb_mass": "Снаряжённая масса",
     "p.driver_mass": "Водитель", "p.front_weight": "Доля веса на переднюю ось", "p.cog_height": "Высота центра масс",

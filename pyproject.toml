@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Bayram Kotan" }]
 requires-python = ">=3.10"
-dependencies = ["PySide6>=6.5"]
+dependencies = ["PySide6>=6.5", "numpy>=1.24"]
 keywords = ["car", "engine", "simulation", "education", "automotive", "vehicle dynamics", "gearbox", "suspension"]
 classifiers = [
   "Programming Language :: Python :: 3",

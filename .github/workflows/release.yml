@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
   id-token: write
 
 env:
@@ -41,7 +42,7 @@ jobs:
           grep -q "__version__ = \"$V\"" src/torquez/__init__.py
           grep -q "^version = \"$V\"" Cargo.toml
           grep -q "\"version\": \"$V\"" js/package.json
-      - run: pip install PySide6 pytest
+      - run: pip install PySide6 numpy pytest
       - run: cargo build --release -q
       - run: QT_QPA_PLATFORM=offscreen python -m pytest -q
       - run: node js/test/test.js
@@ -54,13 +55,13 @@ jobs:
         with: { ref: "${{ inputs.version }}" }
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
-      - run: pip install build twine
+      - run: pip install build
       - run: python -m build
+      # Trusted Publishing (OIDC): PyPI trusts bayramkotan/torquez + release.yml, no token is stored
       - name: Upload to PyPI
-        env:
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: twine upload --skip-existing dist/*
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
       - uses: actions/upload-artifact@v7
         with: { name: python-dist, path: dist/* }
 
@@ -127,20 +128,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ inputs.version }}" }
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
-      - run: pip install PySide6 pyinstaller
+      - run: pip install PySide6 numpy pyinstaller
       - name: AppImage tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfuse2 file desktop-file-utils
       - run: python packaging/build.py ${{ env.VERSION }}
       - uses: actions/upload-artifact@v7
-        with: { name: "portable-${{ matrix.os }}", path: "dist-portable/*" }
+        with: { name: "portable-${{ matrix.os }}", path: "dist-portable/*", if-no-files-found: error }
 
   release:
     needs: [pypi, npm, crates, portable]
@@ -160,3 +161,17 @@ jobs:
             Portable builds below need no installation: the Linux AppImage runs after chmod +x,
             the Windows .exe and the macOS .app (zip) run as they are.
           files: artifacts/*
+
+  # The macOS app is built in its own run and added afterwards; if there is no macOS runner the release goes on without it.
+  macos:
+    needs: release
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.version }}" }
+      - run: bash packaging/macos_release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PARENT: ${{ github.run_id }}

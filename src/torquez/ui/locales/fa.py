@@ -97,6 +97,8 @@ S = {
     "p.converter_ratio": "ضریب افزایش گشتاور مبدل", "p.mesh_efficiency": "بازده درگیری", "p.reverse": "دنده‌عقب", "p.drive": "نوع محرک",
     "p.awd_front_split": "گشتاور به جلو", "p.differential": "نوع دیفرانسیل", "p.lsd_preload": "پیش‌بار LSD", "p.lsd_ramp": "نسبت قفل LSD",
     "p.torsen_bias": "نسبت توزیع تورسن", "p.style": "نوع بدنه", "p.material": "جنس بدنه", "p.length": "طول", "p.width": "عرض",
+    "p.paint": "رنگ بدنه", "e.orange": "نارنجی", "e.red": "قرمز", "e.yellow": "زرد",
+    "e.green": "سبز", "e.blue": "آبی", "e.white": "سفید", "e.silver": "نقره‌ای", "e.graphite": "خاکستری تیره",
     "p.height": "ارتفاع", "p.wheelbase": "فاصلهٔ محورها", "p.track_front": "عرض محور جلو", "p.track_rear": "عرض محور عقب",
     "p.ground_clearance": "فاصله از زمین", "p.front_overhang": "پیش‌آمدگی جلو", "p.curb_mass": "وزن خالی", "p.driver_mass": "راننده",
     "p.front_weight": "سهم وزن جلو", "p.cog_height": "ارتفاع مرکز ثقل", "p.cd": "ضریب پسا (Cd)", "p.frontal_area": "سطح روبه‌رو (۰ = برآورد)",

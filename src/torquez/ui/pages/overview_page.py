@@ -9,11 +9,15 @@ from ...core import chassis as C
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..views.car_draw import cog_point, dim_line, draw_car_side, draw_cog, wheel_centres
-from ..widgets import Canvas, Chart, P, Series, cpen, mix
+from ..gfx import chassis as CH
+from ..views.car_draw import car_side, cog_point, dim_line, draw_cog, wheel_centres
+from ..views.scene3d import RenderCanvas
+from ..widgets import Chart, P, Series, cpen
 
 
-class OverviewCanvas(Canvas):
+class OverviewCanvas(RenderCanvas):
+    """Side elevation with the body see-through: machinery, centre of gravity, axle loads."""
+
     def __init__(self, ctx, page) -> None:
         super().__init__(ctx, QRectF(-600, -2200, 5800, 2700))
         self.page = page
@@ -21,102 +25,35 @@ class OverviewCanvas(Canvas):
 
     def prepare(self) -> None:
         b = self.ctx.design.body
-        self.scene = QRectF(-700, -b.height - 700, b.length + 2900, b.height + 1300)
+        self.scene = QRectF(-260, -b.height - 260, b.length + 2500, b.height + 820)
 
     def paint_scene(self, p: QPainter) -> None:
         d = self.ctx.design
         b = d.body
-        draw_car_side(p, d, self, self.angle, body_alpha=70)
         fc, rc, rf, rr = wheel_centres(d)
-        e = d.engine
-        # engine block in the bay
-        drive = d.driveline.drive
-        eng_len = 140 + (e.bore + 12) * (e.cylinders if e.layout == "inline" else (e.cylinders + 1) // 2)
-        eh = e.stroke + e.rod_length + e.bore * 1.2
-        ex0 = b.front_overhang * 0.25 if drive == "fwd" else b.front_overhang * 0.55
-        ew = (eng_len if drive != "fwd" else e.bore * 2.2 + 200)
-        eng = QRectF(ex0, -b.ground_clearance - 140 - eh, ew, eh)
-        pe = QPainterPath()
-        pe.addRoundedRect(eng, 24, 24)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("cast", 215))
-        p.drawPath(pe)
-        self.add_hit(pe, "block", p)
-        # cylinders hint
-        p.setPen(cpen(THEME.c("metal"), 1))
-        n = e.cylinders if drive != "fwd" else 1
-        for k in range(min(n, 12)):
-            cx = eng.left() + 70 + (eng.width() - 140) * (k + 0.5) / max(n, 1)
-            p.drawLine(QPointF(cx, eng.top() + 30), QPointF(cx, eng.bottom() - 60))
-        # gearbox
-        gb = QRectF(eng.right() - 20, eng.bottom() - eh * 0.75, 420 if drive != "fwd" else 300, eh * 0.62)
-        pg = QPainterPath()
-        pg.addRoundedRect(gb, 30, 30)
-        p.setBrush(mix(THEME.c("cast"), THEME.c("metal"), 0.3))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(pg)
-        self.add_hit(pg, "countershaft", p)
-        # driveline
-        if drive in ("rwd", "awd"):
-            ps = QPainterPath()
-            ps.moveTo(gb.right(), gb.center().y())
-            ps.lineTo(rc.x() - 120, rc.y())
-            p.setPen(cpen(THEME.c("metal_dark"), 4))
-            p.drawPath(ps)
-            from ..widgets import stroker_path
-            self.add_hit(stroker_path(ps, 60), "propshaft", p)
-            diff = QPainterPath()
-            diff.addEllipse(rc, 150, 150)
-            p.setBrush(THEME.c("metal_dark"))
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawPath(diff)
-            self.add_hit(diff, "ring_gear", p)
-        # radiator
-        rad = QPainterPath()
-        rad.addRect(QRectF(60, -b.ground_clearance - 520, 60, 420))
-        p.setBrush(THEME.c("accent2", 120))
-        p.drawPath(rad)
-        self.add_hit(rad, "radiator", p)
-        # fuel tank
-        ft = QPainterPath()
-        ft.addRoundedRect(QRectF(rc.x() - 900, -b.ground_clearance - 260, 600, 230), 30, 30)
-        p.setBrush(mix(THEME.c("fuel"), THEME.c("canvas"), 0.5))
-        p.drawPath(ft)
-        self.add_hit(ft, "fuel_tank", p)
-        # springs over the wheels
-        for c in (fc, rc):
-            sp = QPainterPath()
-            top = -b.height * 0.55
-            sp.moveTo(c.x(), c.y() - 60)
-            n_c = 7
-            for k in range(1, n_c * 2 + 1):
-                u = k / (n_c * 2)
-                sp.lineTo(c.x() + (55 if k % 2 else -55), c.y() - 60 + (top - c.y() + 60) * u)
-            p.setPen(cpen(THEME.c("accent2"), 1.6))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(sp)
-            from ..widgets import stroker_path
-            self.add_hit(stroker_path(sp, 120), "spring", p)
-        # CoG
+        gear = CH.running_gear(d, self.angle * 180, self.angle)
+        for n in gear:                     # the near wheels are glassy so that what is behind them can be seen
+            if n.pid in ("tread", "rim", "disc", "caliper", "pad") and n.m[1, 3] < 0:
+                n.mat, n.pick = n.mat.ghost(0.20), False
+        car_side(self, p, d, self.angle, alpha=0.13, extra=gear)
+        p.setPen(cpen(THEME.c("faint"), 1))
+        p.drawLine(QPointF(-240, 0), QPointF(b.length + 240, 0))
         cg = cog_point(d)
         self.add_hit(draw_cog(p, cg, 44), "cog", p)
-        # axle load arrows
         loads = C.static_loads(d)
         tot = loads.front + loads.rear
         for c, w in ((fc, loads.front), (rc, loads.rear)):
             h = 900 * w / tot
-            p.setPen(cpen(THEME.c("accent"), 2))
-            p.drawLine(QPointF(c.x(), 60), QPointF(c.x(), 60 + h * 0.5))
+            p.setPen(cpen(THEME.c("accent"), 2.4))
+            p.drawLine(QPointF(c.x(), 80), QPointF(c.x(), 60 + h * 0.5))
             p.setBrush(THEME.c("accent"))
             p.setPen(Qt.PenStyle.NoPen)
             arrow = QPainterPath()
-            arrow.moveTo(c.x(), 30)
-            arrow.lineTo(c.x() - 30, 90)
-            arrow.lineTo(c.x() + 30, 90)
+            arrow.moveTo(c.x(), 24)
+            arrow.lineTo(c.x() - 30, 92)
+            arrow.lineTo(c.x() + 30, 92)
             arrow.closeSubpath()
             p.drawPath(arrow)
-        body_hit = QPainterPath()
-        body_hit.addRect(QRectF(0, -b.height, b.length, b.height))
         self._fc, self._rc, self._cg = fc, rc, cg
 
     def paint_overlay(self, p: QPainter) -> None:

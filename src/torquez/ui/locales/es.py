@@ -114,6 +114,8 @@ S = {
     "p.reverse": "Marcha atrás", "p.drive": "Tipo de tracción", "p.awd_front_split": "Par al eje delantero",
     "p.differential": "Tipo de diferencial", "p.lsd_preload": "Precarga del autoblocante", "p.lsd_ramp": "Tasa de bloqueo",
     "p.torsen_bias": "Relación de reparto Torsen", "p.style": "Tipo de carrocería", "p.material": "Material de la carrocería",
+    "p.paint": "Pintura", "e.orange": "Naranja", "e.red": "Rojo", "e.yellow": "Amarillo",
+    "e.green": "Verde", "e.blue": "Azul", "e.white": "Blanco", "e.silver": "Plata", "e.graphite": "Grafito",
     "p.length": "Longitud", "p.width": "Anchura", "p.height": "Altura", "p.wheelbase": "Batalla", "p.track_front": "Vía delantera",
     "p.track_rear": "Vía trasera", "p.ground_clearance": "Altura libre", "p.front_overhang": "Voladizo delantero",
     "p.curb_mass": "Peso en vacío", "p.driver_mass": "Conductor", "p.front_weight": "Reparto de peso delantero",

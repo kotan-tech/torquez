@@ -83,6 +83,8 @@ S = {
     "p.converter_ratio": "变矩比", "p.mesh_efficiency": "啮合效率", "p.reverse": "倒挡", "p.drive": "驱动形式", "p.awd_front_split": "前轴扭矩",
     "p.differential": "差速器类型", "p.lsd_preload": "限滑预紧", "p.lsd_ramp": "限滑锁止率", "p.torsen_bias": "托森扭矩分配比",
     "p.style": "车身类型", "p.material": "车身材料", "p.length": "车长", "p.width": "车宽", "p.height": "车高", "p.wheelbase": "轴距",
+    "p.paint": "车漆颜色", "e.orange": "橙色", "e.red": "红色", "e.yellow": "黄色",
+    "e.green": "绿色", "e.blue": "蓝色", "e.white": "白色", "e.silver": "银色", "e.graphite": "石墨灰",
     "p.track_front": "前轮距", "p.track_rear": "后轮距", "p.ground_clearance": "离地间隙", "p.front_overhang": "前悬", "p.curb_mass": "整备质量",
     "p.driver_mass": "驾驶员", "p.front_weight": "前轴重量分配", "p.cog_height": "重心高度", "p.cd": "风阻系数 (Cd)",
     "p.frontal_area": "迎风面积（0 = 估算）", "p.cl_front": "前升力系数", "p.cl_rear": "后升力系数", "p.wing": "尾翼", "p.wing_angle": "尾翼角度",

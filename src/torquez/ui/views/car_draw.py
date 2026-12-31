@@ -1,163 +1,101 @@
-"""The car drawn in side elevation from its design (shared by several pages).
+"""The car in the side elevation and plan views, plus the small drawing helpers those views share.
 
 Scene units are millimetres, x from the front bumper rearwards, y downward with the road at y = 0."""
 from __future__ import annotations
 
-import math
+from typing import Any
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtGui import QPainter, QPainterPath, QRadialGradient
 
 from ...core import chassis as C
+from ..gfx import car as K
+from ..gfx.mesh import R, T
+from ..gfx.render import Node
 from ..theme import THEME
-from ..widgets import cpen, mix
+from ..widgets import cpen
+from .scene3d import RenderCanvas, studio
+
+SIDE = ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0))         # camera axes of the side elevation (seen from -y)
+PLAN = ((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0))        # seen from above, front of the car up
 
 
-def profile_path(design) -> QPainterPath:
+def wheel_centres(design) -> tuple[QPointF, QPointF, float, float]:
     b = design.body
-    pts = sorted(b.profile, key=lambda q: q[0])
+    rf = C.safe_tyre(design.tyres.front).diameter / 2
+    rr = C.safe_tyre(design.tyres.rear).diameter / 2
+    return (QPointF(b.front_overhang, -rf), QPointF(b.front_overhang + b.wheelbase, -rr), rf, rr)
+
+
+def pitched(design, pitch: float) -> np.ndarray:
+    """Body matrix for a pitch angle in degrees, nose up positive, about the centre of gravity."""
+    c = cog_point(design)
+    return T(c.x(), 0, -c.y()) @ R("y", pitch) @ T(-c.x(), 0, c.y())
+
+
+def car_side(canvas: RenderCanvas, p: QPainter, design, wheel_angle: float = 0.0, x: float = 0.0, pitch: float = 0.0,
+             ghosts: list[tuple[Any, float]] | None = None, alpha: float = 1.0, extra: list[Node] | None = None, shadow: bool = True) -> None:
+    """Render the car in side elevation at scene position ``x``; ``ghosts`` = (design, x) shown see-through."""
+    b = design.body
+    if shadow:
+        ground_shadow(p, x, b.length)
+    m = pitched(design, pitch) if pitch else np.eye(4)
+    ns, sk = K.car_nodes(design, wheel_angle, body=m, alpha=alpha, bd=canvas.body(design), wheels=extra is None)
+    ns += extra or []
+    off = T(x, 0, 0)
+    for n in ns:
+        n.m = off @ n.m
+    look = studio(car=sk, light=(-0.30, -0.80, 0.80))
+    canvas.ortho(p, ns, look, *SIDE, radius=b.length * 0.62, focus=(x + b.length / 2, 0.0, b.height * 0.45))
+    for g, gx in ghosts or []:
+        ghost_side(p, g, gx)
+
+
+def ghost_side(p: QPainter, design, x: float) -> None:
+    """Outline of another car (comparison run)."""
+    p.save()
+    p.translate(x, 0)
+    p.setPen(cpen(THEME.c("dim"), 1.4, Qt.PenStyle.DashLine))
+    p.setBrush(THEME.c("dim", 26))
+    p.drawPath(outline(design))
+    fc, rc, rf, rr = wheel_centres(design)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(fc, rf, rf)
+    p.drawEllipse(rc, rr, rr)
+    p.restore()
+
+
+def outline(design) -> QPainterPath:
+    """Smooth side silhouette through the profile points."""
+    from ..gfx import mesh as M
+    b = design.body
+    pts = [(x * b.length, max(z * b.height, b.ground_clearance), 0.0) for x, z in sorted(b.profile, key=lambda q: q[0])]
+    s = M.smooth_path(pts, 160)
     path = QPainterPath()
     path.moveTo(0, -b.ground_clearance)
-    first = True
-    for x, z in pts:
-        pt = QPointF(x * b.length, -max(z * b.height, b.ground_clearance))
-        if first:
-            path.lineTo(pt)
-            first = False
-        else:
-            path.lineTo(pt)
+    for q in s:
+        path.lineTo(float(q[0]), -float(q[1]))
     path.lineTo(b.length, -b.ground_clearance)
     path.closeSubpath()
     return path
 
 
-def smooth_profile_path(design) -> QPainterPath:
-    """Same outline with rounded corners (quadratic through mid-points)."""
-    b = design.body
-    pts = [QPointF(0, -b.ground_clearance)] + \
-        [QPointF(x * b.length, -max(z * b.height, b.ground_clearance)) for x, z in sorted(b.profile, key=lambda q: q[0])] + \
-        [QPointF(b.length, -b.ground_clearance)]
-    path = QPainterPath()
-    path.moveTo(pts[0])
-    for i in range(1, len(pts) - 1):
-        mid = QPointF((pts[i].x() + pts[i + 1].x()) / 2, (pts[i].y() + pts[i + 1].y()) / 2)
-        path.quadTo(pts[i], mid)
-    path.lineTo(pts[-1])
-    path.closeSubpath()
-    return path
-
-
-def wheel_centres(design) -> tuple[QPointF, QPointF, float, float]:
-    b = design.body
-    tf = C.safe_tyre(design.tyres.front)
-    tr = C.safe_tyre(design.tyres.rear)
-    rf = tf.diameter / 2
-    rr = tr.diameter / 2
-    return (QPointF(b.front_overhang, -rf), QPointF(b.front_overhang + b.wheelbase, -rr), rf, rr)
-
-
-def draw_wheel(p: QPainter, c: QPointF, r: float, rim: float, angle: float, canvas=None, pid: str = "tread") -> None:
-    tyre = QPainterPath()
-    tyre.addEllipse(c, r, r)
-    inner = QPainterPath()
-    inner.addEllipse(c, rim, rim)
-    p.setPen(cpen(THEME.c("line"), 1))
-    p.setBrush(THEME.c("rubber"))
-    p.drawPath(tyre.subtracted(inner))
-    p.setBrush(mix(THEME.c("metal"), THEME.c("canvas"), 0.25))
-    p.drawPath(inner)
-    p.setPen(cpen(THEME.c("metal_dark"), 1.2))
-    for k in range(5):
-        a = angle + k * 2 * math.pi / 5
-        p.drawLine(QPointF(c.x() + rim * 0.22 * math.cos(a), c.y() + rim * 0.22 * math.sin(a)),
-                   QPointF(c.x() + rim * 0.92 * math.cos(a), c.y() + rim * 0.92 * math.sin(a)))
-    p.setBrush(THEME.c("metal_dark"))
-    p.drawEllipse(c, rim * 0.2, rim * 0.2)
-    if canvas is not None:
-        canvas.add_hit(tyre.subtracted(inner), pid, p)
-        canvas.add_hit(inner, "rim", p)
-
-
-def draw_car_side(p: QPainter, design, canvas=None, wheel_angle: float = 0.0, body_alpha: int = 255,
-                  ghost: bool = False, wheels: bool = True, road: bool = True) -> QPainterPath:
-    b = design.body
-    body = smooth_profile_path(design)
-    fc, rc, rf, rr = wheel_centres(design)
-    # wheel arches
-    arches = QPainterPath()
-    arches.addEllipse(fc, rf + 30, rf + 30)
-    arches.addEllipse(rc, rr + 30, rr + 30)
-    shell = body.subtracted(arches)
-    col = THEME.c("accent") if not ghost else THEME.c("faint")
-    col.setAlpha(body_alpha)
-    p.setPen(cpen(mix(col, THEME.c("text"), 0.2), 1.4))
-    p.setBrush(col if not ghost else Qt.BrushStyle.NoBrush)
-    p.drawPath(shell)
-    # glasshouse
-    belt = b.height * 0.62
-    QPainterPath()
-    clip = QPainterPath()
-    clip.addRect(QRectF(0, -b.height * 1.1, b.length, b.height * 1.1 - belt - 30))
-    g = body.intersected(clip)
-    # inset the glass slightly by scaling about its centre
-    br = g.boundingRect()
-    if br.width() > 0:
-        from PySide6.QtGui import QTransform
-        tf = QTransform()
-        tf.translate(br.center().x(), br.center().y() + 10)
-        tf.scale(0.94, 0.8)
-        tf.translate(-br.center().x(), -br.center().y())
-        g = tf.map(g)
-        gcol = mix(THEME.c("accent2"), THEME.c("canvas"), 0.55)
-        gcol.setAlpha(min(body_alpha, 210))
-        p.setBrush(gcol)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(g)
-    # door lines
-    p.setPen(cpen(mix(col, THEME.c("canvas"), 0.45), 1))
-    for frac in (0.40, 0.62):
-        x = b.length * frac + (b.front_overhang - 900) * 0.5
-        p.drawLine(QPointF(x, -b.ground_clearance - 60), QPointF(x, -belt + 10))
-    if canvas is not None:
-        canvas.add_hit(shell, "profile", p)
-    tf_ = C.safe_tyre(design.tyres.front)
-    tr_ = C.safe_tyre(design.tyres.rear)
-    if wheels:
-        draw_wheel(p, fc, rf, tf_.rim * 25.4 / 2, wheel_angle, canvas)
-        draw_wheel(p, rc, rr, tr_.rim * 25.4 / 2, wheel_angle * rf / rr, canvas)
-    # lights
-    lamp = QPainterPath()
-    lamp.addRoundedRect(QRectF(20, -b.height * 0.52, 140, 50), 18, 18)
-    lamp = lamp.intersected(body)
+def ground_shadow(p: QPainter, x: float, length: float) -> None:
+    p.save()
+    p.translate(x + length / 2, 26)
+    p.scale(1.0, 0.045)
+    r = length * 0.56
+    g = QRadialGradient(QPointF(0, 0), r)
+    dark = 0 if THEME.p.dark else 90
+    for u, a in ((0.0, 210), (0.75, 170), (1.0, 0)):
+        c = THEME.c("canvas")
+        c.setRgb(dark // 2, dark // 2, dark // 2, a if THEME.p.dark else a // 2)
+        g.setColorAt(u, c)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(THEME.c("warn", min(body_alpha, 230)))
-    p.drawPath(lamp)
-    tail = QPainterPath()
-    tail.addRoundedRect(QRectF(b.length - 120, -b.height * 0.6, 100, 60), 14, 14)
-    tail = tail.intersected(body)
-    p.setBrush(THEME.c("bad", min(body_alpha, 230)))
-    p.drawPath(tail)
-    if design.aero.wing:
-        a = math.radians(design.aero.wing_angle)
-        wx = b.length * 0.93
-        wy = -b.height * 0.86 - 70
-        wing = QPainterPath()
-        L = 300
-        wing.moveTo(wx - L / 2 * math.cos(a), wy - L / 2 * math.sin(a))
-        wing.lineTo(wx + L / 2 * math.cos(a), wy + L / 2 * math.sin(a))
-        wing.lineTo(wx + L / 2 * math.cos(a), wy + L / 2 * math.sin(a) + 18)
-        wing.lineTo(wx - L / 2 * math.cos(a), wy - L / 2 * math.sin(a) + 14)
-        wing.closeSubpath()
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("rubber"))
-        p.drawPath(wing)
-        p.drawRect(QRectF(wx - 10, wy + 10, 20, b.height * 0.86 + 70 - b.height * 0.80))
-        if canvas is not None:
-            canvas.add_hit(wing, "wing", p)
-    if road:
-        p.setPen(cpen(THEME.c("faint"), 1))
-        p.drawLine(QPointF(-400, 0), QPointF(b.length + 400, 0))
-    return body
+    p.setBrush(g)
+    p.drawEllipse(QPointF(0, 0), r, r)
+    p.restore()
 
 
 def cog_point(design) -> QPointF:

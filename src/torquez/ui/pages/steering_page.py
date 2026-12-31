@@ -7,13 +7,19 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath
 
 from ...core import chassis as C
+from ..gfx import car as K
+from ..gfx import chassis as CH
+from ..gfx import parts as PT
+from ..gfx.mesh import R, S, T
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..widgets import Canvas, Chart, P, Series, cpen, pen, stroker_path
+from ..views.car_draw import PLAN
+from ..views.scene3d import RenderCanvas, studio
+from ..widgets import Chart, P, Series, cpen, stroker_path
 
 
-class SteeringPlan(Canvas):
+class SteeringPlan(RenderCanvas):
     """Plan view: front wheels steered with Ackermann, their axes meeting the rear axle line."""
 
     def __init__(self, ctx, page) -> None:
@@ -22,7 +28,7 @@ class SteeringPlan(Canvas):
 
     def prepare(self) -> None:
         b = self.ctx.design.body
-        self.scene = QRectF(-b.track_front * 1.6, -900, b.track_front * 3.2 + 3000, b.wheelbase + 1900)
+        self.scene = QRectF(-b.track_front * 1.35, -b.front_overhang - 160, b.track_front * 3.2 + 1500, b.length + 320)
 
     def paint_scene(self, p: QPainter) -> None:
         d = self.ctx.design
@@ -30,124 +36,48 @@ class SteeringPlan(Canvas):
         sw = self.page.wheel
         geo = C.steering_geometry(d, sw)
         sign = 1 if sw >= 0 else -1
-        tf = C.safe_tyre(d.tyres.front)
-        R = tf.diameter / 2
-        W = tf.width
         hf = b.track_front / 2
         hr = b.track_rear / 2
         L = b.wheelbase
-        # body outline
-        body = QPainterPath()
-        body.addRoundedRect(QRectF(-b.width / 2, -b.front_overhang + 0, b.width, b.length), 240, 240)
-        p.setPen(cpen(THEME.c("faint"), 1))
-        p.setBrush(THEME.c("panel2", 90))
-        p.drawPath(body)
-        # rear axle
-        p.setPen(pen(THEME.c("metal_dark"), 30))
-        p.drawLine(QPointF(-hr, L), QPointF(hr, L))
-        for side in (-1, 1):
-            rw = QPainterPath()
-            rw.addRoundedRect(QRectF(side * hr - W / 2, L - R, W, 2 * R), 30, 30)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("rubber"))
-            p.drawPath(rw)
-        # front wheels: inner (turning side) gets the larger angle
         inner_x = sign * hf
         outer_x = -sign * hf
-        angles = {inner_x: geo.max_wheel_angle * sign, outer_x: geo.outer_angle * sign}
-        if abs(sw) < 0.5:
-            angles = {inner_x: 0.0, outer_x: 0.0}
-        for x, a in angles.items():
-            p.save()
-            p.translate(x, 0)
-            p.rotate(a)
-            w = QPainterPath()
-            w.addRoundedRect(QRectF(-W / 2, -R, W, 2 * R), 30, 30)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("accent"))
-            p.drawPath(w)
-            self.add_hit(w, "ackermann", p)
-            # steering arm
-            arm = QPainterPath()
-            arm.moveTo(0, 0)
-            ax = -x / abs(x) * 160
-            arm.lineTo(ax, 170)
-            p.setPen(pen(THEME.c("metal"), 20))
-            p.drawPath(arm)
-            p.restore()
-            # axis line towards the turn centre
-            if abs(a) > 0.5:
-                ar = math.radians(a)
-                dirx, diry = math.cos(ar), math.sin(ar)
-                end = QPointF(x + dirx * 9000 * sign, 0 + diry * 9000 * sign)
-                p.setPen(cpen(THEME.c("accent", 150), 1, Qt.PenStyle.DashLine))
-                p.drawLine(QPointF(x, 0), end)
-        # rack + tie rods
-        rack_shift = geo.rack_travel * sign * 3
-        rack = QPainterPath()
-        rack.addRect(QRectF(-hf * 0.55 + rack_shift, 200, hf * 1.1, 46))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("metal"))
-        p.drawPath(rack)
-        self.add_hit(rack, "rack", p)
-        p.save()
-        p.setClipPath(rack)
-        p.setPen(cpen(THEME.c("metal_dark"), 1))
-        for k in range(-40, 40):
-            xx = k * 18 + rack_shift
-            p.drawLine(QPointF(xx, 200), QPointF(xx, 246))
-        p.restore()
-        for side in (-1, 1):
-            tr = QPainterPath()
-            tr.moveTo(side * hf * 0.55 + rack_shift, 223)
-            tr.lineTo(side * (hf - 150), 175)
-            p.setPen(pen(THEME.c("warn"), 14))
-            p.drawPath(tr)
-            self.add_hit(stroker_path(tr, 30), "tie_rod", p)
-        # pinion + column
-        col = QPainterPath()
-        col.addEllipse(QPointF(-hf * 0.25, 223), 50, 50)
-        p.setBrush(THEME.c("metal_dark"))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(col)
-        self.add_hit(col, "rack", p)
-        # turning circle
-        if abs(sw) > 0.5:
+        on = abs(sw) >= 0.5
+        angles = {inner_x: geo.max_wheel_angle * sign if on else 0.0, outer_x: geo.outer_angle * sign if on else 0.0}
+        # turning circle under the car
+        if on:
             ri = L / math.tan(math.radians(max(geo.max_wheel_angle, 0.1)))
             centre = QPointF(inner_x + sign * ri, L)
-            p.setPen(cpen(THEME.c("accent2", 140), 1.2, Qt.PenStyle.DashLine))
+            p.setPen(cpen(THEME.c("accent2", 150), 1.4, Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
             r_out = math.hypot(centre.x() - outer_x, centre.y())
             r_in = math.hypot(centre.x() - inner_x, centre.y())
             p.drawEllipse(centre, r_out, r_out)
             p.drawEllipse(centre, r_in, r_in)
-            p.setBrush(THEME.c("accent2"))
-            p.drawEllipse(centre, 40, 40)
             circ = QPainterPath()
             circ.addEllipse(centre, r_out, r_out)
             self.add_hit(stroker_path(circ, 60), "turning_circle", p)
             p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DotLine))
             p.drawLine(QPointF(-hr - 500, L), QPointF(centre.x() + 600 * sign, L))
-        # steering wheel (top-left inset)
-        swc = QPointF(-hf * 1.25, 900)
-        swp = QPainterPath()
-        swp.addEllipse(swc, 260, 260)
-        inner = QPainterPath()
-        inner.addEllipse(swc, 210, 210)
-        p.setBrush(THEME.c("rubber"))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(swp.subtracted(inner))
-        p.save()
-        p.translate(swc)
-        p.rotate(sw)
-        p.setPen(pen(THEME.c("metal"), 26))
-        p.drawLine(QPointF(-210, 0), QPointF(210, 0))
-        p.drawLine(QPointF(0, 0), QPointF(0, 210))
-        p.setPen(pen(THEME.c("accent"), 18))
-        p.drawLine(QPointF(0, -260), QPointF(0, -210))
-        p.restore()
-        self.add_hit(swp, "steering_wheel", p)
-        self._swc = swc
+        # the running gear from above, the body as a glass shell over it
+        shift = -geo.rack_travel * sign if on else 0.0
+        ns = CH.running_gear(d, 0.0, 0.0, steer=(-angles[hf], -angles[-hf]), sw=sw, rack_shift=shift)
+        body, sk = K.body_nodes(d, None, 0.07, bd=self.body(d))
+        for n in body:
+            n.pick = False
+        K.with_text(sk, d)
+        # steering wheel, drawn larger beside the car
+        ns += PT.swheel_nodes(T(b.front_overhang + 900, -b.width / 2 - 620, 900) @ R("z", 90 - sw) @ S(2.3, 2.3, 2.3))
+        self.ortho(p, ns + body, studio(car=sk, light=(-0.35, -0.45, 0.95)), *PLAN, radius=b.length * 0.75, origin=(b.front_overhang, 0.0, 0.0),
+                   focus=(b.length / 2, 0.0, 400.0))
+        # wheel axes meeting at the turning centre
+        if on:
+            for x, a in angles.items():
+                ar = math.radians(a)
+                p.setPen(cpen(THEME.c("accent", 190), 1.2, Qt.PenStyle.DashLine))
+                p.drawLine(QPointF(x, 0), QPointF(x + math.cos(ar) * 9000 * sign, math.sin(ar) * 9000 * sign))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(THEME.c("accent2"))
+            p.drawEllipse(centre, 40, 40)
 
     def paint_overlay(self, p: QPainter) -> None:
         d = self.ctx.design
@@ -156,7 +86,7 @@ class SteeringPlan(Canvas):
                 ("δ outer", f"{geo.outer_angle:.1f}°"), ("δ outer ideal", f"{geo.ideal_outer:.1f}°"),
                 (t("p.ackermann"), f"{d.steering.ackermann * 100:.0f} %"),
                 ("rack", f"{geo.rack_travel:.0f} mm"),
-                ("Ø " + t("knowledge" if False else "p.lock_to_lock"), f"{C.steering_geometry(d).turning_circle:.1f} m")]
+                ("Ø " + t("p.lock_to_lock"), f"{C.steering_geometry(d).turning_circle:.1f} m")]
         self.hud(p, self.width() - 214, 16, rows, title=t("g.values").upper(), width=198)
 
 

@@ -113,6 +113,8 @@ S = {
     "p.awd_front_split": "Momentanteil vorne", "p.differential": "Differenzialart", "p.lsd_preload": "Sperre Vorspannung",
     "p.lsd_ramp": "Sperrwert", "p.torsen_bias": "Torsen-Verteilverhältnis", "p.style": "Karosserieform",
     "p.material": "Karosseriewerkstoff", "p.length": "Länge", "p.width": "Breite", "p.height": "Höhe",
+    "p.paint": "Lackierung", "e.orange": "Orange", "e.red": "Rot", "e.yellow": "Gelb",
+    "e.green": "Grün", "e.blue": "Blau", "e.white": "Weiß", "e.silver": "Silber", "e.graphite": "Graphit",
     "p.wheelbase": "Radstand", "p.track_front": "Spurweite vorne", "p.track_rear": "Spurweite hinten",
     "p.ground_clearance": "Bodenfreiheit", "p.front_overhang": "Überhang vorne", "p.curb_mass": "Leergewicht",
     "p.driver_mass": "Fahrer", "p.front_weight": "Gewichtsanteil vorne", "p.cog_height": "Schwerpunkthöhe",

@@ -84,6 +84,7 @@
     "body": {
       "style": "hatchback",
       "material": "steel",
+      "paint": "orange",
       "length": 4260.0,
       "width": 1800.0,
       "height": 1450.0,

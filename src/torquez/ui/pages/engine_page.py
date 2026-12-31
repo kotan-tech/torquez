@@ -6,8 +6,7 @@ from typing import Any
 from ...core import engine as E
 from ..i18n import t
 from ..page import Page
-from ..views.engine_view import CylinderStrip, EngineCutaway
-from ..views.view3d import Engine3D
+from ..views.engine_view import CylinderStrip, Engine3D, EngineCutaway
 from ..widgets import Band, Chart, P, Series
 
 V = lambda fn: (lambda d: fn(d))   # noqa: E731

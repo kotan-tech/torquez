@@ -3,139 +3,67 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QRadialGradient
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QPainter
 
 from ...core import chassis as C
+from ..gfx import car as K
+from ..gfx import chassis as CH
+from ..gfx import parts as PT
+from ..gfx.mesh import R, T
+from ..gfx.render import Node
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..widgets import Canvas, Chart, P, Series, cpen, heat_color, mix, pen, stroker_path
+from ..views.scene3d import OrbitCanvas, studio
+from ..widgets import Chart, P, Series
 
 
-class BrakeSystem(Canvas):
-    """Pedal → booster → master cylinder → two circuits → calipers on discs."""
+class BrakeSystem(OrbitCanvas):
+    """Pedal → booster → master cylinder (opened) → ABS unit → pipes → calipers on discs."""
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-80, 20, 1360, 720))
-        self.page = page
+    YAW, PITCH, FOV = -14.0, 13.0, 24.0
+    CORNERS = {"FL": (900.0, 330.0), "FR": (1330.0, 330.0), "RL": (900.0, -110.0), "RR": (1330.0, -110.0)}
 
-    def paint_scene(self, p: QPainter) -> None:
+    def bounds(self):
+        return (735.0, 0.0, 100.0), 540.0
+
+    def nodes(self):
         d = self.ctx.design
-        b = d.brakes
-        u = float(self.page.pedal)
-        rep = C.brake_report(d)
-        pres = rep.line_pressure * u
-        fluid = mix(THEME.c("warn"), THEME.c("bad"), min(1.0, pres / 120))
-        # pedal (pivot at top)
-        piv = QPointF(40, 120)
-        ang = math.radians(10 + 22 * u)
-        foot = QPointF(piv.x() + 230 * math.sin(ang) * 0.3, piv.y() + 230 * math.cos(ang))
-        ped = QPainterPath()
-        ped.moveTo(piv)
-        ped.lineTo(foot)
-        p.setPen(pen(THEME.c("metal"), 12))
-        p.drawPath(ped)
-        pad = QPainterPath()
-        pad.addRoundedRect(QRectF(foot.x() - 40, foot.y() - 10, 80, 26), 6, 6)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("rubber"))
-        p.drawPath(pad)
-        self.add_hit(stroker_path(ped, 20).united(pad), "pedal", p)
-        push = 26 * u
-        # pushrod
-        p.setPen(pen(THEME.c("metal_dark"), 6))
-        p.drawLine(QPointF(piv.x() + 30, piv.y() + 60), QPointF(170 + push, 160))
-        # booster
-        bo = QPainterPath()
-        bo.addEllipse(QPointF(250 + push * 0.2, 160), 90, 110)
-        p.setBrush(THEME.c("cast"))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(bo)
-        self.add_hit(bo, "booster", p)
-        # master cylinder
-        mc = QPainterPath()
-        mc.addRect(QRectF(340, 130, 200, 60))
-        p.setBrush(THEME.c("metal"))
-        p.drawPath(mc)
-        self.add_hit(mc, "master", p)
-        p.setBrush(fluid)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRect(QRectF(360 + push * 2, 138, 170 - push * 2, 44))
-        p.setBrush(THEME.c("metal_dark"))
-        p.drawRect(QRectF(344 + push * 2, 136, 14, 48))
-        # reservoir
-        p.setBrush(THEME.c("warn", 90))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawRect(QRectF(380, 70, 120, 56))
-        # brake lines: diagonal split to the four corners
-        corners = {"FL": QPointF(900, 210), "FR": QPointF(1180, 210), "RL": QPointF(900, 560), "RR": QPointF(1180, 560)}
-        lines = QPainterPath()
-        for k, c in corners.items():
-            r = (b.disc_front if k.startswith("F") else b.disc_rear) / 2 * 0.62
-            yy = c.y() - r - 60
-            lines.moveTo(540, 160)
-            lines.lineTo(705, 160)
-            lines.lineTo(705, yy)
-            lines.lineTo(c.x(), yy)
-            lines.lineTo(c.x(), c.y() - r - 22)
-        p.setPen(pen(fluid, 4 + 3 * u))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(lines)
-        self.add_hit(stroker_path(lines, 14), "line", p)
-        # ABS unit
-        abs_u = QPainterPath()
-        abs_u.addRoundedRect(QRectF(660, 250, 90, 90), 10, 10)
-        p.setBrush(THEME.c("accent2") if b.abs else THEME.c("faint"))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.drawPath(abs_u)
-        self.add_hit(abs_u, "abs", p)
-        # discs and calipers
-        heat = self.page.heat
-        for k, c in corners.items():
-            front = k.startswith("F")
-            r = (b.disc_front if front else b.disc_rear) / 2 * 0.62
-            disc = QPainterPath()
-            disc.addEllipse(c, r, r)
-            hub = QPainterPath()
-            hub.addEllipse(c, r * 0.45, r * 0.45)
-            tn = min(1.0, heat[k] / 650.0)
-            rg = QRadialGradient(c, r)
-            rg.setColorAt(0.45, THEME.c("metal_dark"))
-            rg.setColorAt(0.8, mix(THEME.c("metal"), heat_color(0.55 + 0.45 * tn), tn))
-            rg.setColorAt(1.0, mix(THEME.c("metal_dark"), heat_color(0.55 + 0.45 * tn), tn))
-            p.setBrush(rg)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawPath(disc.subtracted(hub))
-            p.setBrush(THEME.c("metal"))
-            p.drawPath(hub)
-            # vents / drilled holes rotating
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(THEME.c("canvas", 160))
-            for j in range(12):
-                a = self.page.disc_angle + j * math.pi / 6
-                p.drawEllipse(QPointF(c.x() + r * 0.72 * math.cos(a), c.y() + r * 0.72 * math.sin(a)), 4, 4)
-            self.add_hit(disc.subtracted(hub), "disc", p)
-            cal = QPainterPath()
-            cal.addRoundedRect(QRectF(c.x() - 50, c.y() - r - 22, 100, 70), 14, 14)
-            p.setBrush(THEME.c("accent"))
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawPath(cal)
-            self.add_hit(cal, "caliper", p)
-            pad_ = QPainterPath()
-            pad_.addRect(QRectF(c.x() - 36, c.y() - r + 2 - (1 - u) * 6, 72, 12))
-            p.setBrush(THEME.c("exhaust"))
-            p.drawPath(pad_)
-            self.add_hit(pad_, "pad", p)
-            self._labels = getattr(self, "_labels", {})
-            self._labels[k] = QPointF(c.x(), c.y() + r + 30)
+        g = self.page
+        u = float(g.pedal)
+        ns = CH.pedal_box(u) + CH.abs_unit(d.brakes.abs, T(640, 0, 20))
+        # two circuits from the master cylinder to the ABS unit, four pipes on to the wheels
+        ns += [CH.pipe([(312 + z, 0, 206), (312 + z, 0, 262 + k * 16), (560 + k * 20, 0, 262 + k * 16), (612 + k * 38, 15, 200), (612 + k * 38, 15, 72)], u) for k, z in enumerate((70, 150))]
+        for k, (nm, (x, z)) in enumerate(self.CORNERS.items()):
+            front = nm[0] == "F"
+            r = (d.brakes.disc_front if front else d.brakes.disc_rear) / 2
+            a = 640 + (k - 1.5) * 19
+            sx = -1 if front else 1
+            top = (170 if front else -330) - (k % 2) * 16
+            y = 78.0
+            end = (x + sx * (r + 6), y, z)
+            if front:
+                pts = [(a, -15, 72), (a, -15, 110 + k * 12), (a + 60, y, 128 + k * 12), (x - r - 60 + (k % 2) * 0, y, 128 + k * 12), (x - r - 34, y, z - 60), end]
+            else:
+                pts = [(a, -15, 72), (a + 8, 40, 104), (a + 60, y, 100 - (k % 2) * 14), (x + r + 40, y, 100 - (k % 2) * 14), (x + r + 46, y, z + 70), end]
+            del top
+            ns.append(CH.pipe(pts, u))
+            w = K.wheel_nodes(d, front, T(x, 0, z), -1, g.disc_angle, heat=min(1.0, max(0.0, (g.heat[nm] - 180) / 480.0)), squeeze=u)
+            ns += [n for n in w if n.pid in ("disc", "caliper", "pad")]
+            ns.append(Node(("bhub", 1), PT.brake_hub, CH.ARM, T(x, 0, z) @ R("x", 90) @ R("z", math.degrees(g.disc_angle)), "disc"))
+        return ns
+
+    def look(self):
+        return studio(floor=-330.0, reflect=0.10)
 
     def paint_overlay(self, p: QPainter) -> None:
         d = self.ctx.design
         rep = C.brake_report(d)
         u = float(self.page.pedal)
-        for k, q in getattr(self, "_labels", {}).items():
-            s = self.map(q.x(), q.y())
+        for k, q in self.CORNERS.items():
+            r = (d.brakes.disc_front if k[0] == "F" else d.brakes.disc_rear) / 2
+            s = self.project((q[0], -60, q[1] + (r + 44 if k[0] == "F" else -r - 34)))[0]
             self.label(p, QPointF(s.x(), s.y() + 8), f"{k} · {self.page.heat[k]:.0f} °C", THEME.c("text"), 9, mono=True,
                        align=Qt.AlignmentFlag.AlignHCenter, bg=True)
         rows = [(t("d.pedal"), f"{u * 100:.0f} %"), ("F_pedal", f"{rep.pedal_force * u:.0f} N"),

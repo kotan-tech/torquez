@@ -3,212 +3,76 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QLinearGradient
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QPainter, QPainterPath
 
 from ...core import chassis as C
 from ...core import engine as E
+from ..gfx import drive as DR
 from ..i18n import t
 from ..page import Page
 from ..theme import THEME
-from ..widgets import Canvas, Chart, P, Series, cpen, gear_path, mix, pen, stroker_path
+from ..views.scene3d import OrbitCanvas, studio
+from ..widgets import Chart, P, Series, cpen
 
 K0 = 1.45          # constant-mesh pair ratio (input -> countershaft)
-CD = 82.0          # centre distance, mm
 
 
-def pair_radii(ratio: float) -> tuple[float, float]:
-    """(output-shaft gear radius, countershaft gear radius) for an overall gear ratio."""
-    q = ratio / K0
-    rc = CD / (1.0 + q)
-    return CD - rc, rc
+class GearboxCutaway(OrbitCanvas):
+    """Three-shaft gearbox behind its clutch, the casing opened along the shafts."""
 
+    YAW, PITCH, FOV = -10.0, 14.0, 22.0
 
-class GearboxCutaway(Canvas):
-    """Side section of a three-shaft manual gearbox with the clutch at the front."""
-
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-180, -170, 860, 330))
-        self.page = page
-
-    def prepare(self) -> None:
+    def bounds(self):
         n = len(self.ctx.design.transmission.gears)
-        self.scene = QRectF(-190, -175, 290 + 70 * (n + 1) + 120, 340)
+        x1 = DR.X0 + DR.DX * n + 20
+        return ((x1 - 110) / 2 + 14, 0.0, -DR.CD / 2 + 6), (x1 + 330) * 0.335
+
+    def nodes(self):
+        g = self.page
+        ns, self._info = DR.gearbox_nodes(self.ctx.design, g.angle, int(g.engaged), float(g.clutch_now()), g.sleeves, g.syncing, g.sync_dir)
+        return ns
+
+    def look(self):
+        return studio(floor=-DR.CD - 150, reflect=0.10, hatch=8.0)
 
     def paint_scene(self, p: QPainter) -> None:
-        d = self.ctx.design
-        tr = d.transmission
-        gears = tr.gears
-        sel = int(self.page.engaged)
-        clutch = float(self.page.clutch_now())
-        ang_in = self.page.angle
-        y_main = -CD / 2
-        y_ctr = CD / 2
-        flow = THEME.c("accent")
-        # housing
-        width = 120 + 70 * (len(gears) + 1) + 60
-        housing = QPainterPath()
-        housing.addRoundedRect(QRectF(-10, -CD / 2 - 100, width, CD + 200), 18, 18)
-        inner = QPainterPath()
-        inner.addRoundedRect(QRectF(-2, -CD / 2 - 92, width - 16, CD + 184), 14, 14)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("cast"))
-        p.drawPath(housing.subtracted(inner))
-        oil = QPainterPath()
-        oil.addRect(QRectF(-2, CD / 2 + 55, width - 16, 37))
-        p.setBrush(THEME.c("oil", 90))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(oil)
-        # clutch assembly on the left
-        gap = 6 * clutch
-        fly = QRectF(-170, y_main - 120, 34, 240)
-        disc = QRectF(-130 + 0, y_main - 104, 10, 208)
-        plate = QRectF(-116 + gap, y_main - 100, 22, 200)
-        p.setPen(cpen(THEME.c("line"), 1))
-        for r_, pid, col in ((fly, "flywheel", THEME.c("metal_dark")), (disc, "clutch_disc", THEME.c("exhaust")),
-                             (plate, "pressure_plate", THEME.c("metal"))):
-            pp = QPainterPath()
-            pp.addRoundedRect(r_, 3, 3)
-            p.setBrush(col)
-            p.drawPath(pp)
-            self.add_hit(pp, pid, p)
-        # diaphragm fingers + release bearing
-        dia = QPainterPath()
-        dia.moveTo(-94 + gap, y_main - 92)
-        dia.lineTo(-60 + gap * 2.5, y_main - 14)
-        dia.moveTo(-94 + gap, y_main + 92)
-        dia.lineTo(-60 + gap * 2.5, y_main + 14)
-        p.setPen(pen(THEME.c("accent2"), 3))
-        p.drawPath(dia)
-        self.add_hit(stroker_path(dia, 10), "pressure_plate", p)
-        rb = QPainterPath()
-        rb.addRect(QRectF(-58 + gap * 2.5, y_main - 22, 16, 44))
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("metal"))
-        p.drawPath(rb)
-        self.add_hit(rb, "release_bearing", p)
-        slipping = clutch > 0.5
-        # shafts
-        shaft_in = QPainterPath()
-        shaft_in.addRect(QRectF(-150, y_main - 7, 210, 14))
-        x_end = 120 + 70 * (len(gears) + 1)
-        shaft_out = QPainterPath()
-        shaft_out.addRect(QRectF(64, y_main - 8, x_end, 16))
-        shaft_c = QPainterPath()
-        shaft_c.addRect(QRectF(10, y_ctr - 9, x_end - 20, 18))
-        for path, pid, active in ((shaft_in, "input_shaft", not slipping), (shaft_c, "countershaft", not slipping),
-                                  (shaft_out, "output_shaft", sel > 0 and not slipping)):
-            p.setBrush(mix(THEME.c("metal"), flow, 0.55) if active else THEME.c("metal_dark"))
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawPath(path)
-            self.add_hit(path, pid, p)
-        # constant-mesh pair at the front
-        r_in = CD / (1 + K0)
-        r_cm = CD - r_in
-        x = 30
-        self._gear_side(p, x, y_main, r_in, 22, ang_in, not slipping, "gear_pair")
-        self._gear_side(p, x, y_ctr, r_cm, 22, -ang_in / K0, not slipping, "gear_pair")
-        # ratio pairs
-        ang_c = -ang_in / K0
-        for i, g in enumerate(gears):
-            ro, rc = pair_radii(g)
-            gx = 120 + 70 * i
-            active = sel == i + 1 and not slipping
-            ang_o = -ang_c * rc / ro
-            self._gear_side(p, gx, y_main, ro, 20, ang_o, active, "gear_pair")
-            self._gear_side(p, gx, y_ctr, rc, 20, ang_c, not slipping, "gear_pair")
-            p.setPen(THEME.c("dim"))
-        # synchro sleeves between pairs (1-2, 3-4, 5-6 ...)
-        for k in range(0, len(gears), 2):
-            gx = 120 + 70 * k + 35
-            sx = gx + self.page.sleeves.get(k, 0.0) * 12
-            target = self.page.sleeves.get(k, 0.0)
-            if self.page.syncing == k:
-                # synchro cone slipping: friction ring glows while the speeds are pulled together
-                side = -1 if self.page.sync_dir < 0 else 1
-                cone = QPainterPath()
-                cx_ = gx + side * 22
-                cone.moveTo(cx_, y_main - 30)
-                cone.lineTo(cx_ + side * 8, y_main - 22)
-                cone.lineTo(cx_ + side * 8, y_main + 22)
-                cone.lineTo(cx_, y_main + 30)
-                cone.closeSubpath()
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(THEME.c("warn", 210))
-                p.drawPath(cone)
-                self.add_hit(cone, "synchro", p)
-            hub = QPainterPath()
-            hub.addRect(QRectF(gx - 9, y_main - 26, 18, 52))
-            sleeve = QPainterPath()
-            sleeve.addRoundedRect(QRectF(sx - 13, y_main - 34, 26, 68), 3, 3)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(THEME.c("metal_dark"))
-            p.drawPath(hub)
-            p.setBrush(THEME.c("accent") if target != 0 else THEME.c("metal"))
-            p.drawPath(sleeve)
-            self.add_hit(sleeve, "synchro", p)
-            # selector fork
-            fork = QPainterPath()
-            fork.moveTo(sx, y_main - 34)
-            fork.lineTo(sx, y_main - 70)
-            fork.lineTo(sx + 26, y_main - 70)
-            p.setPen(pen(THEME.c("warn"), 3))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(fork)
-            self.add_hit(stroker_path(fork, 10), "selector", p)
-        # selector rail
-        p.setPen(pen(THEME.c("faint"), 2))
-        p.drawLine(QPointF(100, y_main - 70), QPointF(x_end, y_main - 70))
-        # reverse idler
-        rx = 120 + 70 * len(gears)
-        idler = gear_path(rx, CD / 2 + 0, 16, 20, 14, ang_c * 1.2)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(THEME.c("metal_dark") if sel != -1 else flow)
-        self._gear_side(p, rx, y_ctr, 22, 18, ang_c, False, "gear_pair")
-        _ = idler
-        # power-flow path
-        if sel > 0 and not slipping:
-            ro, rc = pair_radii(gears[sel - 1])
-            gx = 120 + 70 * (sel - 1)
+        super().paint_scene(p)
+        # the way the torque takes
+        pts = DR.flow_path(int(self.page.engaged), self._info)
+        if pts and self.page.clutch_now() < 0.5:
+            q = self.project(*pts)
             path = QPainterPath()
-            path.moveTo(-150, y_main)
-            path.lineTo(x, y_main)
-            path.lineTo(x, y_ctr)
-            path.lineTo(gx, y_ctr)
-            path.lineTo(gx, y_main)
-            path.lineTo(x_end + 60, y_main)
-            p.setPen(pen(THEME.c("accent"), 2.4, Qt.PenStyle.DashLine))
+            path.moveTo(q[0])
+            for a in q[1:]:
+                path.lineTo(a)
+            p.save()
+            p.resetTransform()
+            pn = cpen(THEME.c("accent", 235), 2.4, Qt.PenStyle.CustomDashLine)
+            pn.setDashPattern([5, 3.2])
+            pn.setDashOffset(-self.page.angle * 3.0)
+            p.setPen(cpen(THEME.c("canvas", 150), 5))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            dash = path
-            p.drawPath(dash)
-
-    def _gear_side(self, p: QPainter, x: float, y: float, r: float, w: float, ang: float, active: bool, pid: str) -> None:
-        """A gear seen from the side: a rectangle with moving helical tooth lines."""
-        rect = QRectF(x - w / 2, y - r, w, 2 * r)
-        g = QLinearGradient(0, y - r, 0, y + r)
-        base = mix(THEME.c("metal"), THEME.c("accent"), 0.35) if active else THEME.c("metal")
-        g.setColorAt(0, mix(base, THEME.c("canvas"), 0.45))
-        g.setColorAt(0.5, base)
-        g.setColorAt(1, mix(base, THEME.c("canvas"), 0.55))
-        path = QPainterPath()
-        path.addRoundedRect(rect, 2, 2)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(g)
-        p.drawPath(path)
-        teeth = max(12, int(r * 0.55))
-        p.save()
-        p.setClipPath(path)
-        p.setPen(cpen(mix(base, THEME.c("canvas"), 0.6), 1))
-        for k in range(teeth):
-            a = ang + k * 2 * math.pi / teeth
-            if math.cos(a) < 0:
-                continue
-            yy = y - r * math.sin(a)
-            p.drawLine(QPointF(x - w / 2, yy - 4), QPointF(x + w / 2, yy + 4))
-        p.restore()
-        self.add_hit(path, pid, p)
+            p.drawPath(path)
+            p.setPen(pn)
+            p.drawPath(path)
+            e, f = q[-1], q[-2]
+            a = math.atan2(e.y() - f.y(), e.x() - f.x())
+            tip = QPainterPath()
+            tip.moveTo(e.x() + 11 * math.cos(a), e.y() + 11 * math.sin(a))
+            for k in (2.5, -2.5):
+                tip.lineTo(e.x() + 8 * math.cos(a + k), e.y() + 8 * math.sin(a + k))
+            tip.closeSubpath()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(THEME.c("accent"))
+            p.drawPath(tip)
+            p.restore()
 
     def paint_overlay(self, p: QPainter) -> None:
+        for i, x in enumerate(self._info["gx"]):
+            on = i + 1 == int(self.page.engaged)
+            q = self.project((x, 0, -DR.CD - 128))[0]
+            self.label(p, q, f"{i + 1}", THEME.c("accent") if on else THEME.c("dim"), 11, mono=True, bold=True, align=Qt.AlignmentFlag.AlignHCenter)
         d = self.ctx.design
         sel = int(self.page.engaged)
         rpm = float(self.page.demo["rpm"])
@@ -234,140 +98,70 @@ class GearboxCutaway(Canvas):
             self.label(p, QPointF(20, 76), t("d.syncing"), THEME.c("warn"), 9, bold=True)
 
 
-class GearMesh(Canvas):
-    """Front view of the selected gear pair, teeth meshing at the right speeds."""
+class GearMesh(OrbitCanvas):
+    """The selected gear pair, teeth meshing at the right speeds."""
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-260, -200, 520, 400))
-        self.page = page
+    YAW, PITCH, FOV = -16.0, 13.0, 24.0
 
-    def paint_scene(self, p: QPainter) -> None:
-        d = self.ctx.design
+    def _teeth(self) -> tuple[int, int]:
         sel = max(1, int(self.page.demo["gear"]))
-        ratio = d.transmission.gears[sel - 1] / K0
-        z1, z2 = C.gear_teeth(ratio, 60)
-        m = 4.0
-        r1, r2 = m * z1 / 2, m * z2 / 2
-        c1 = QPointF(-(r1 + r2) / 2 + r1 - r1, 0)
-        c1 = QPointF(-(r2 - r1) / 2 - r1 / 1.0 + 0, 0)
-        c1 = QPointF(-(r1 + r2) / 2, 0)
-        c2 = QPointF((r1 + r2) / 2, 0)
-        a1 = self.page.angle / K0
-        a2 = -a1 * z1 / z2 + math.pi / z2
-        for c, r, z, a, col, pid in ((c1, r1, z1, a1, THEME.c("metal"), "gear_pair"),
-                                     (c2, r2, z2, a2, mix(THEME.c("metal"), THEME.c("accent"), 0.4), "gear_pair")):
-            gp = gear_path(c.x(), c.y(), r - m * 1.1, r + m, z, a)
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.setBrush(col)
-            p.drawPath(gp)
-            p.setBrush(THEME.c("canvas"))
-            p.drawEllipse(c, r * 0.22, r * 0.22)
-            p.setPen(cpen(THEME.c("faint"), 1, Qt.PenStyle.DashLine))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(c, r, r)
-            # a marker tooth to follow the rotation
-            p.setPen(pen(THEME.c("accent"), 3))
-            p.drawLine(c, QPointF(c.x() + r * 0.8 * math.cos(a), c.y() + r * 0.8 * math.sin(a)))
-            self.add_hit(gp, pid, p)
-        self._g = (c1, c2, r1, r2, z1, z2)
+        return C.gear_teeth(self.ctx.design.transmission.gears[sel - 1] / K0, 60)
+
+    def bounds(self):
+        return (0.0, 0.0, -8.0), 142.0
+
+    def nodes(self):
+        z2, z1 = self._teeth()
+        self._g = (2.0 * z1 * 1.0, 2.0 * z2 * 1.0, z1, z2)
+        return DR.pair_nodes(z1, z2, 4.0, self.page.angle / K0)
+
+    def look(self):
+        return studio(floor=-150.0, reflect=0.12)
 
     def paint_overlay(self, p: QPainter) -> None:
-        c1, c2, r1, r2, z1, z2 = self._g
-        q1 = self.map(c1.x(), c1.y() + r1 + 20)
-        q2 = self.map(c2.x(), c2.y() + r2 + 20)
+        r1, r2, z1, z2 = self._g
+        x1 = -(r1 + r2) / 2 - (r2 - r1) / 2
+        q1, q2 = self.project((x1, -24, -r1 - 14), (x1 + r1 + r2, -24, -r2 - 14))
         self.label(p, QPointF(q1.x(), q1.y() + 12), f"z = {z1}", THEME.c("text"), 10, mono=True, align=Qt.AlignmentFlag.AlignHCenter)
         self.label(p, QPointF(q2.x(), q2.y() + 12), f"z = {z2}", THEME.c("text"), 10, mono=True, align=Qt.AlignmentFlag.AlignHCenter)
         sel = max(1, int(self.page.demo["gear"]))
         self.label(p, QPointF(20, 28), f"{sel}. {t('g.gear')}:  i = {z2}/{z1} × {K0:.2f} = {z2 / z1 * K0:.3f}",
                    THEME.c("accent"), 12, bold=True, mono=True)
-        self.label(p, QPointF(20, 52), t("knowledge" if False else "c.geartable") + " — " +
+        self.label(p, QPointF(20, 52), t("c.geartable") + " — " +
                    "  ".join(f"{i + 1}: {g:.2f}" for i, g in enumerate(self.ctx.design.transmission.gears)),
                    THEME.c("dim"), 9, mono=True)
 
 
-class DCTView(Canvas):
+class DCTView(OrbitCanvas):
     """Dual-clutch gearbox: odd gears on the inner input shaft (clutch K1), even gears on the
     hollow outer shaft (K2). The next gear waits pre-selected; a shift swaps the clutches."""
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-200, -190, 900, 380))
-        self.page = page
+    YAW, PITCH, FOV = -16.0, 15.0, 22.0
 
-    def paint_scene(self, p: QPainter) -> None:
+    def bounds(self):
+        n = len(self.ctx.design.transmission.gears)
+        x1 = 58.0 * n + 40
+        return ((x1 - 160) / 2 + 10, 0.0, -34.0), (x1 + 280) * 0.35
+
+    def nodes(self):
         d = self.ctx.design
-        gears = d.transmission.gears
-        n = len(gears)
         cur = max(1, int(self.page.engaged))
         target = max(1, int(self.page.demo["gear"]))
         blend = self.page.dct_blend if target != cur or self.page.shift_phase else 1.0
-        active_odd = (target if blend >= 0.5 else cur) % 2 == 1
         k1 = (blend if target % 2 == 1 else 1 - blend) if target != cur else (1.0 if cur % 2 == 1 else 0.0)
-        k2 = 1.0 - k1
-        flow = THEME.c("accent")
-        y_in, y_out = -55.0, 70.0
-        # clutches K1 (outer ring, odd) and K2 (inner ring, even)
-        for i, (lab, eng, r_, pid) in enumerate((("K1", k1, 120.0, "dct"), ("K2", k2, 90.0, "dct"))):
-            x0 = -170 + i * 40
-            pack = QPainterPath()
-            for j in range(6):
-                pack.addRect(QRectF(x0 + j * 5, y_in - r_, 3, 2 * r_))
-            col = mix(THEME.c("exhaust"), flow, eng)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col)
-            p.drawPath(pack)
-            self.add_hit(stroker_path(pack, 6), pid, p)
-        # shafts: inner (odd) long, outer hollow (even) short
-        inner = QPainterPath()
-        inner.addRect(QRectF(-140, y_in - 6, 760, 12))
-        outer = QPainterPath()
-        outer.addRect(QRectF(-100, y_in - 14, 330, 28))
-        outer = outer.subtracted(inner)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(mix(THEME.c("metal"), flow, 0.6 * k1))
-        p.drawPath(inner)
-        p.setBrush(mix(THEME.c("metal_dark"), flow, 0.6 * k2))
-        p.drawPath(outer)
-        self.add_hit(inner, "input_shaft", p)
-        self.add_hit(outer, "input_shaft", p)
-        out = QPainterPath()
-        out.addRect(QRectF(-60, y_out - 8, 720, 16))
-        p.setBrush(mix(THEME.c("metal"), flow, 0.5))
-        p.drawPath(out)
-        self.add_hit(out, "output_shaft", p)
-        # gear pairs: even gears on the outer shaft (left), odd gears on the inner shaft (right)
-        evens = [g for g in range(2, n + 1, 2)]
-        odds = [g for g in range(1, n + 1, 2)]
-        xs = {}
-        for i, g in enumerate(evens):
-            xs[g] = -40 + i * 75
-        for i, g in enumerate(odds):
-            xs[g] = 270 + i * 75
-        for g, x in xs.items():
-            ratio = gears[g - 1]
-            r_out = 125 * ratio / (1 + ratio)
-            r_in = 125 - r_out
-            engaged = g == cur or g == target
-            col = mix(THEME.c("metal"), flow, 0.55) if engaged else THEME.c("metal")
-            for yy, rr in ((y_in, r_in * 0.5), (y_out, r_out * 0.5)):
-                gp = QPainterPath()
-                gp.addRoundedRect(QRectF(x - 10, yy - rr, 20, 2 * rr), 2, 2)
-                p.setPen(cpen(THEME.c("line"), 1))
-                p.setBrush(col)
-                p.drawPath(gp)
-                self.add_hit(gp, "gear_pair", p)
-            q = self.map(x, y_out + 62)
-            _ = q
-        self._xs = xs
-        self._y = (y_in, y_out)
-        self._k = (k1, k2)
-        _ = active_odd
+        self._k = (k1, 1.0 - k1)
+        ns, self._xs = DR.dct_nodes(d, self.page.angle, cur, target, k1, 1.0 - k1)
+        return ns
+
+    def look(self):
+        return studio(floor=-240.0, reflect=0.12, hatch=8.0)
 
     def paint_overlay(self, p: QPainter) -> None:
         cur = max(1, int(self.page.engaged))
         target = max(1, int(self.page.demo["gear"]))
         k1, k2 = self._k
         for g, x in self._xs.items():
-            q = self.map(x, self._y[1] + 70)
+            q = self.project((x, -40, -92 - 96))[0]
             col = THEME.c("accent") if g == cur else THEME.c("warn") if g == target and g != cur else THEME.c("dim")
             self.label(p, QPointF(q.x(), q.y()), f"{g}", col, 11, mono=True, bold=True, align=Qt.AlignmentFlag.AlignHCenter)
         self.label(p, QPointF(20, 28), t("v.dct"), THEME.c("accent"), 14, bold=True)
@@ -376,7 +170,7 @@ class DCTView(Canvas):
         self.label(p, QPointF(20, 74), f"{t('r.gear')} {cur} → {t('d.preselected')} {nxt}", THEME.c("text"), 9.5, mono=True)
 
 
-class PlanetaryView(Canvas):
+class PlanetaryView(OrbitCanvas):
     """A simple planetary gear set as used in automatic gearboxes: sun, three planets on a carrier,
     and the ring gear. Holding or driving different members gives reduction, direct drive,
     overdrive or reverse."""
@@ -391,9 +185,10 @@ class PlanetaryView(Canvas):
         "reverse": ("sun", "carrier", "ring"),
     }
 
-    def __init__(self, ctx, page) -> None:
-        super().__init__(ctx, QRectF(-260, -230, 760, 460))
-        self.page = page
+    YAW, PITCH, FOV = -20.0, 14.0, 24.0
+
+    def bounds(self):
+        return (0.0, 0.0, 0.0), 150.0
 
     def mode(self) -> str:
         g = int(self.page.engaged)
@@ -425,70 +220,23 @@ class PlanetaryView(Canvas):
             wr = -S * ws / R
         return ws, wc, wr
 
-    def paint_scene(self, p: QPainter) -> None:
+    def nodes(self):
         m = self.mode()
         a = self.page.angle
         ws, wc, wr = self.speeds(m, 1.0)
-        mod = 2.6
-        rs, rp, rr = self.S * mod / 2, self.P * mod / 2, self.R * mod / 2
         inp, held, out = self.MODES[m]
-        flow = THEME.c("accent")
+        tints: dict[str, tuple[tuple[float, float, float], float]] = {}
+        for k in ("sun", "carrier", "ring"):
+            if k == inp:
+                tints[k] = (DR.FLOW, 0.60)
+            elif k == out:
+                tints[k] = ((0.03, 0.45, 0.62), 0.55)
+            elif k == held or held == "lock":
+                tints[k] = ((0.42, 0.02, 0.02), 0.55)
+        return DR.planetary_nodes(self.S, self.P, self.R, a * ws, a * wc, a * wr, tints)
 
-        def colour(member: str) -> object:
-            if member == inp:
-                return mix(THEME.c("metal"), flow, 0.65)
-            if member == out:
-                return mix(THEME.c("metal"), THEME.c("accent2"), 0.6)
-            if member == held or held == "lock":
-                return mix(THEME.c("metal_dark"), THEME.c("bad"), 0.35)
-            return THEME.c("metal")
-
-        ring_outer = QPainterPath()
-        ring_outer.addEllipse(QPointF(0, 0), rr + 24, rr + 24)
-        ring_teeth = gear_path(0, 0, rr + 2 * mod, rr - mod * 0.9, self.R, a * wr)
-        ring = ring_outer.subtracted(ring_teeth)
-        p.setPen(cpen(THEME.c("line"), 1))
-        p.setBrush(colour("ring"))
-        p.drawPath(ring)
-        self.add_hit(ring, "ring_gear_auto", p)
-        carrier_a = a * wc
-        car = QPainterPath()
-        for k in range(3):
-            ang = carrier_a + k * 2 * math.pi / 3
-            c = QPointF((rs + rp) * math.cos(ang), (rs + rp) * math.sin(ang))
-            car.addEllipse(c, 10, 10)
-        tri = QPainterPath()
-        pts = [QPointF((rs + rp) * math.cos(carrier_a + k * 2 * math.pi / 3), (rs + rp) * math.sin(carrier_a + k * 2 * math.pi / 3))
-               for k in range(3)]
-        tri.moveTo(pts[0])
-        tri.lineTo(pts[1])
-        tri.lineTo(pts[2])
-        tri.closeSubpath()
-        p.setBrush(colour("carrier"))
-        p.setOpacity(0.55)
-        p.drawPath(stroker_path(tri, 18))
-        p.setOpacity(1.0)
-        self.add_hit(stroker_path(tri, 18), "carrier", p)
-        # planets spin relative to the carrier: (wr - wc) * R / P
-        w_pl = (wr - wc) * self.R / self.P
-        for k, c in enumerate(pts):
-            gp = gear_path(c.x(), c.y(), rp - mod * 1.1, rp + mod, self.P, a * (wc + w_pl) + k)
-            p.setBrush(THEME.c("metal"))
-            p.setPen(cpen(THEME.c("line"), 1))
-            p.drawPath(gp)
-            p.setBrush(colour("carrier"))
-            p.drawEllipse(c, 7, 7)
-            self.add_hit(gp, "planets", p)
-        sun = gear_path(0, 0, rs - mod * 1.1, rs + mod, self.S, a * ws)
-        p.setBrush(colour("sun"))
-        p.drawPath(sun)
-        p.setBrush(THEME.c("canvas"))
-        p.drawEllipse(QPointF(0, 0), 9, 9)
-        self.add_hit(sun, "sun_gear", p)
-        # marker spokes to follow rotation
-        for (ang, r_, col) in ((a * ws, rs * 0.7, flow), (a * wr, rr + 12, THEME.c("accent2"))):
-            p.setPen(pen(col, 3))
-            p.drawLine(QPointF(r_ * 0.6 * math.cos(ang), r_ * 0.6 * math.sin(ang)), QPointF(r_ * math.cos(ang), r_ * math.sin(ang)))
+    def look(self):
+        return studio(floor=-134.0, reflect=0.12)
 
     def paint_overlay(self, p: QPainter) -> None:
         m = self.mode()

@@ -40,6 +40,7 @@ def hot_hatch() -> CarDesign:
     d.brakes.disc_thickness_front = 30.0
     d.brakes.pistons_front = 2
     d.brakes.piston_dia_front = 44.0
+    d.body.paint = "red"
     return d
 
 
@@ -83,6 +84,7 @@ def muscle_v8() -> CarDesign:
     d.brakes.piston_dia_front, d.brakes.piston_dia_rear = 38.0, 34.0
     d.brakes.bias_front = 0.64
     d.steering.ratio = 15.5
+    d.body.paint = "yellow"
     return d
 
 
@@ -115,6 +117,7 @@ def diesel_suv() -> CarDesign:
     d.suspension.front_type, d.suspension.rear_type = "macpherson", "multilink"
     d.suspension.spring_front, d.suspension.spring_rear = 36.0, 38.0
     d.brakes.disc_front, d.brakes.disc_rear = 345.0, 310.0
+    d.body.paint = "green"
     return d
 
 
@@ -148,6 +151,7 @@ def boxer_awd() -> CarDesign:
     d.brakes.disc_front, d.brakes.disc_rear = 340.0, 316.0
     d.brakes.pistons_front, d.brakes.pistons_rear = 4, 2
     d.brakes.piston_dia_front, d.brakes.piston_dia_rear = 40.0, 36.0
+    d.body.paint = "blue"
     return d
 
 
@@ -180,6 +184,7 @@ def inline6_sedan() -> CarDesign:
     d.brakes.pistons_front = 4
     d.brakes.piston_dia_front = 40.0
     d.brakes.bias_front = 0.66
+    d.body.paint = "graphite"
     return d
 
 
@@ -211,6 +216,7 @@ def roadster() -> CarDesign:
     d.suspension.unsprung_front, d.suspension.unsprung_rear = 34.0, 32.0
     d.brakes.disc_front, d.brakes.disc_rear = 280.0, 280.0
     d.steering.ratio = 13.8
+    d.body.paint = "silver"
     return d
 
 

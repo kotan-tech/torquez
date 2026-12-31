@@ -101,6 +101,7 @@ class Driveline:
 class Body:
     style: str = "hatchback"        # sedan | hatchback | coupe | suv | pickup | roadster
     material: str = "steel"         # steel | aluminium | carbon
+    paint: str = "orange"           # orange | red | yellow | green | blue | white | silver | graphite
     length: float = 4260.0          # mm
     width: float = 1800.0           # mm
     height: float = 1450.0          # mm

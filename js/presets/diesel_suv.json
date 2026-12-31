@@ -86,6 +86,7 @@
     "body": {
       "style": "suv",
       "material": "steel",
+      "paint": "green",
       "length": 4700.0,
       "width": 1890.0,
       "height": 1680.0,

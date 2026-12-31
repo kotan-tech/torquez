@@ -86,6 +86,7 @@
     "body": {
       "style": "sedan",
       "material": "steel",
+      "paint": "graphite",
       "length": 4710.0,
       "width": 1827.0,
       "height": 1435.0,

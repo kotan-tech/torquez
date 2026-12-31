@@ -101,6 +101,8 @@ S = {
     "p.mesh_efficiency": "كفاءة التعشيق", "p.reverse": "الغيار الخلفي", "p.drive": "نوع الدفع", "p.awd_front_split": "العزم إلى الأمام",
     "p.differential": "نوع التفاضلي", "p.lsd_preload": "التحميل المسبق للتفاضلي", "p.lsd_ramp": "نسبة القفل",
     "p.torsen_bias": "نسبة توزيع تورسن", "p.style": "نوع الهيكل", "p.material": "مادة الهيكل", "p.length": "الطول",
+    "p.paint": "لون الهيكل", "e.orange": "برتقالي", "e.red": "أحمر", "e.yellow": "أصفر",
+    "e.green": "أخضر", "e.blue": "أزرق", "e.white": "أبيض", "e.silver": "فضي", "e.graphite": "رمادي داكن",
     "p.width": "العرض", "p.height": "الارتفاع", "p.wheelbase": "قاعدة العجلات", "p.track_front": "المسافة بين العجلتين الأماميتين",
     "p.track_rear": "المسافة بين العجلتين الخلفيتين", "p.ground_clearance": "الخلوص الأرضي", "p.front_overhang": "البروز الأمامي",
     "p.curb_mass": "الوزن فارغة", "p.driver_mass": "السائق", "p.front_weight": "حصة الوزن الأمامية", "p.cog_height": "ارتفاع مركز الثقل",
